@@ -5,7 +5,6 @@ class BluetoothDeviceModel {
   final String id;
   final int rssi;
   final bool isConnected;
-  final Map<String, dynamic>? advertisementData;
   final BluetoothDevice bleDevice;
 
   BluetoothDeviceModel({
@@ -14,35 +13,34 @@ class BluetoothDeviceModel {
     required this.rssi,
     required this.bleDevice,
     this.isConnected = false,
-    this.advertisementData,
   });
 
-  factory BluetoothDeviceModel.fromScanResult(dynamic result) {
+  factory BluetoothDeviceModel.fromScanResult(ScanResult result) {
+    String deviceName = result.device.platformName;
+
+    if (deviceName.isEmpty) {
+      deviceName = result.advertisementData.advName;
+    }
+    if (deviceName.isEmpty) {
+      deviceName =
+          'Unknown (${result.device.remoteId.str.substring(0, 8)}...)';
+    }
+
     return BluetoothDeviceModel(
-      name: result.device.platformName.isNotEmpty
-          ? result.device.platformName
-          : result.advertisementData?.localName?.isNotEmpty == true
-              ? result.advertisementData.localName
-              : 'Unknown (${result.device.remoteId.str.substring(0, 8)}...)',
+      name: deviceName,
       id: result.device.remoteId.str,
       rssi: result.rssi,
       bleDevice: result.device,
-      advertisementData: result.advertisementData?.manufacturerData,
     );
   }
 
   bool get isESP32 {
     final nameLower = name.toLowerCase();
-    // Check name keywords
-    if (nameLower.contains('esp32') ||
+    return nameLower.contains('esp32') ||
         nameLower.contains('esp') ||
         nameLower.contains('arduino') ||
         nameLower.contains('medicare') ||
-        nameLower.contains('nus')) {
-      return true;
-    }
-    // Check if device advertises the NUS service UUID
-    return false;
+        nameLower.contains('nus');
   }
 
   String get signalStrength {

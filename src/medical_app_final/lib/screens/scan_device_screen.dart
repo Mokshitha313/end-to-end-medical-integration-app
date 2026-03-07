@@ -104,11 +104,13 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
             final device = BluetoothDeviceModel.fromScanResult(result);
 
             // 🔴 FIXED: Only add ESP32 devices
-            setState(() {
-              _deviceIds.add(deviceId);
-              _devices.add(device);
-              _devices.sort((a, b) => b.rssi.compareTo(a.rssi));
-            });
+            if (mounted) {
+              setState(() {
+                _deviceIds.add(deviceId);
+                _devices.add(device);
+                _devices.sort((a, b) => b.rssi.compareTo(a.rssi));
+              });
+            }
           }
         }
       });

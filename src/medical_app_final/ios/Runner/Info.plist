@@ -30,12 +30,17 @@
 	<string>MediCare needs Bluetooth to connect to your medical device.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>MediCare needs Bluetooth to connect to your medical device.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Location is required to scan for nearby Bluetooth devices.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Location is required for Bluetooth scanning.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Location is required to scan for nearby Bluetooth devices.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-peripheral</string>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

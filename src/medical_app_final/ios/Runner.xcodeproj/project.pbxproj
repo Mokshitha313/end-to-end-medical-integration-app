@@ -97,7 +97,6 @@
 				6ED8F5E6872237F236E5D155 /* Pods-RunnerTests.release.xcconfig */,
 				1CE0C0ABFCB55A802BF74742 /* Pods-RunnerTests.profile.xcconfig */,
 			);
-			name = Pods;
 			path = Pods;
 			sourceTree = "<group>";
 		};
