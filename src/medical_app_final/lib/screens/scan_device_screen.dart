@@ -93,7 +93,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
 
     try {
       await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 15),
+        timeout: const Duration(seconds: 30),
       );
 
       _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
@@ -104,13 +104,11 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
             final device = BluetoothDeviceModel.fromScanResult(result);
 
             // 🔴 FIXED: Only add ESP32 devices
-            if (device.isESP32) {
-              setState(() {
-                _deviceIds.add(deviceId);
-                _devices.add(device);
-                _devices.sort((a, b) => b.rssi.compareTo(a.rssi));
-              });
-            }
+            setState(() {
+              _deviceIds.add(deviceId);
+              _devices.add(device);
+              _devices.sort((a, b) => b.rssi.compareTo(a.rssi));
+            });
           }
         }
       });

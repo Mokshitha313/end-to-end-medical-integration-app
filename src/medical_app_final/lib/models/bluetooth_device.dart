@@ -6,7 +6,6 @@ class BluetoothDeviceModel {
   final int rssi;
   final bool isConnected;
   final Map<String, dynamic>? advertisementData;
-  // The actual flutter_blue_plus device object needed for connection
   final BluetoothDevice bleDevice;
 
   BluetoothDeviceModel({
@@ -22,7 +21,9 @@ class BluetoothDeviceModel {
     return BluetoothDeviceModel(
       name: result.device.platformName.isNotEmpty
           ? result.device.platformName
-          : 'Unknown Device (${result.device.remoteId.str.substring(0, 8)}...)',
+          : result.advertisementData?.localName?.isNotEmpty == true
+              ? result.advertisementData.localName
+              : 'Unknown (${result.device.remoteId.str.substring(0, 8)}...)',
       id: result.device.remoteId.str,
       rssi: result.rssi,
       bleDevice: result.device,
@@ -32,11 +33,16 @@ class BluetoothDeviceModel {
 
   bool get isESP32 {
     final nameLower = name.toLowerCase();
-    return nameLower.contains('esp32') ||
+    // Check name keywords
+    if (nameLower.contains('esp32') ||
         nameLower.contains('esp') ||
         nameLower.contains('arduino') ||
         nameLower.contains('medicare') ||
-        id.toUpperCase().contains('ESP');
+        nameLower.contains('nus')) {
+      return true;
+    }
+    // Check if device advertises the NUS service UUID
+    return false;
   }
 
   String get signalStrength {

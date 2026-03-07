@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -27,6 +28,9 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
   late AnimationController _pulseCtrl;
   late Animation<double> _pulseAnim;
 
+  // Safe to call anywhere — no context needed
+  bool get _isIOS => defaultTargetPlatform == TargetPlatform.iOS;
+
   @override
   void initState() {
     super.initState();
@@ -35,16 +39,27 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
+
     _pulseAnim = Tween<double>(begin: 1.0, end: 1.08).animate(
       CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
     );
 
+    // Listen to BT adapter state changes
     _btStateSubscription = FlutterBluePlus.adapterState.listen((state) {
       if (!mounted) return;
       setState(() => _btAdapterState = state);
+      // On iOS, re-check permissions whenever BT state changes
+      if (_isIOS) _checkCurrentStatuses();
     });
 
-    _checkCurrentStatuses();
+    // Give FlutterBluePlus a moment to report the correct initial state
+    Future.delayed(const Duration(milliseconds: 500), () async {
+      if (!mounted) return;
+      final state = await FlutterBluePlus.adapterState.first;
+      if (!mounted) return;
+      setState(() => _btAdapterState = state);
+      _checkCurrentStatuses();
+    });
   }
 
   @override
@@ -56,20 +71,39 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
 
   bool get _isBluetoothOn => _btAdapterState == BluetoothAdapterState.on;
 
-  Future<void> _checkCurrentStatuses() async {
-    final scan = await Permission.bluetoothScan.status;
-    final connect = await Permission.bluetoothConnect.status;
-    final location = await Permission.location.status;
+  // ─── Check current permission statuses ────────────────────────────────────
 
-    if (!mounted) return;
-    setState(() {
-      _bluetoothScanStatus = scan;
-      _bluetoothConnectStatus = connect;
-      _locationStatus = location;
-      _allGranted =
-          scan.isGranted && connect.isGranted && location.isGranted;
-    });
+  Future<void> _checkCurrentStatuses() async {
+    if (_isIOS) {
+      // On iOS, flutter_blue_plus manages BT auth internally.
+      // We just check whether the BT adapter is on.
+      if (!mounted) return;
+      final granted = _isBluetoothOn;
+      setState(() {
+        _bluetoothScanStatus =
+            granted ? PermissionStatus.granted : PermissionStatus.denied;
+        _bluetoothConnectStatus =
+            granted ? PermissionStatus.granted : PermissionStatus.denied;
+        _locationStatus = PermissionStatus.granted;
+        _allGranted = granted;
+      });
+    } else {
+      // Android needs all three permissions
+      final scan = await Permission.bluetoothScan.status;
+      final connect = await Permission.bluetoothConnect.status;
+      final location = await Permission.location.status;
+      if (!mounted) return;
+      setState(() {
+        _bluetoothScanStatus = scan;
+        _bluetoothConnectStatus = connect;
+        _locationStatus = location;
+        _allGranted =
+            scan.isGranted && connect.isGranted && location.isGranted;
+      });
+    }
   }
+
+  // ─── Connect button pressed ────────────────────────────────────────────────
 
   Future<void> _onConnectPressed() async {
     if (!_isBluetoothOn) {
@@ -79,14 +113,6 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
 
     if (!_allGranted) {
       await _requestPermissions();
-      if (_allGranted && _isBluetoothOn && mounted) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => const ScanDeviceScreen(),
-          ),
-        );
-      }
-      return;
     }
 
     if (_allGranted && _isBluetoothOn && mounted) {
@@ -98,51 +124,77 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
     }
   }
 
+  // ─── Request permissions ───────────────────────────────────────────────────
+
   Future<void> _requestPermissions() async {
     setState(() => _isChecking = true);
 
-    final results = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.location,
-    ].request();
-
-    if (!mounted) return;
-
-    final scan = results[Permission.bluetoothScan]!;
-    final connect = results[Permission.bluetoothConnect]!;
-    final location = results[Permission.location]!;
-    final granted =
-        scan.isGranted && connect.isGranted && location.isGranted;
-
-    setState(() {
-      _bluetoothScanStatus = scan;
-      _bluetoothConnectStatus = connect;
-      _locationStatus = location;
-      _allGranted = granted;
-      _isChecking = false;
-    });
-
-    if (granted) {
-      _showSnack('All permissions granted!', isError: false);
+    if (_isIOS) {
+      // On iOS, flutter_blue_plus triggers BT auth automatically when
+      // scanning starts. We just verify the adapter is on here.
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted) return;
+      final granted = _isBluetoothOn;
+      setState(() {
+        _bluetoothScanStatus =
+            granted ? PermissionStatus.granted : PermissionStatus.denied;
+        _bluetoothConnectStatus =
+            granted ? PermissionStatus.granted : PermissionStatus.denied;
+        _locationStatus = PermissionStatus.granted;
+        _allGranted = granted;
+        _isChecking = false;
+      });
+      if (!granted) {
+        _showSnack('Please turn on Bluetooth to continue.', isError: true);
+      }
     } else {
-      final anyPermanent = results.values.any((s) => s.isPermanentlyDenied);
-      if (anyPermanent) {
-        _showPermanentlyDeniedDialog();
+      // Android: request all three permissions
+      final results = await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.location,
+      ].request();
+
+      if (!mounted) return;
+
+      final scan = results[Permission.bluetoothScan]!;
+      final connect = results[Permission.bluetoothConnect]!;
+      final location = results[Permission.location]!;
+      final granted =
+          scan.isGranted && connect.isGranted && location.isGranted;
+
+      setState(() {
+        _bluetoothScanStatus = scan;
+        _bluetoothConnectStatus = connect;
+        _locationStatus = location;
+        _allGranted = granted;
+        _isChecking = false;
+      });
+
+      if (granted) {
+        _showSnack('All permissions granted!', isError: false);
       } else {
-        _showSnack(
-            'Some permissions were denied. Please grant all to continue.',
-            isError: true);
+        final anyPermanent =
+            results.values.any((s) => s.isPermanentlyDenied);
+        if (anyPermanent) {
+          _showPermanentlyDeniedDialog();
+        } else {
+          _showSnack(
+              'Some permissions were denied. Please grant all to continue.',
+              isError: true);
+        }
       }
     }
   }
+
+  // ─── Dialogs & snackbar ────────────────────────────────────────────────────
 
   void _showPermanentlyDeniedDialog() {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20)),
         title: const Row(
           children: [
             Icon(Icons.settings_outlined, color: Color(0xFF1A8FD1)),
@@ -158,9 +210,11 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
           ],
         ),
         content: const Text(
-          'Some permissions were permanently denied.\n\nPlease go to App Settings and enable Bluetooth and Location permissions manually.',
-          style:
-              TextStyle(color: Color(0xFF5E7A99), fontSize: 14, height: 1.5),
+          'Some permissions were permanently denied.\n\n'
+          'Please go to App Settings and enable Bluetooth '
+          'and Location permissions manually.',
+          style: TextStyle(
+              color: Color(0xFF5E7A99), fontSize: 14, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -201,6 +255,8 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
       ),
     );
   }
+
+  // ─── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +319,9 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
           child: Row(
             children: [
               Icon(
-                _isBluetoothOn ? Icons.bluetooth : Icons.bluetooth_disabled,
+                _isBluetoothOn
+                    ? Icons.bluetooth
+                    : Icons.bluetooth_disabled,
                 color: Colors.white,
                 size: 16,
               ),
@@ -286,8 +344,8 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
       decoration: BoxDecoration(
         color: const Color(0xFFD63031).withOpacity(0.08),
         borderRadius: BorderRadius.circular(14),
-        border:
-            Border.all(color: const Color(0xFFD63031).withOpacity(0.30)),
+        border: Border.all(
+            color: const Color(0xFFD63031).withOpacity(0.30)),
       ),
       child: Row(
         children: [
@@ -462,8 +520,8 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
 
   Widget _divider() => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child:
-            Divider(color: const Color(0xFF1A8FD1).withOpacity(0.10)),
+        child: Divider(
+            color: const Color(0xFF1A8FD1).withOpacity(0.10)),
       );
 
   Widget _permissionRow({
@@ -604,8 +662,8 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
       decoration: BoxDecoration(
         color: const Color(0xFF1A8FD1).withOpacity(0.07),
         borderRadius: BorderRadius.circular(14),
-        border:
-            Border.all(color: const Color(0xFF1A8FD1).withOpacity(0.20)),
+        border: Border.all(
+            color: const Color(0xFF1A8FD1).withOpacity(0.20)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -616,8 +674,8 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
           Expanded(
             child: Text(
               _isBluetoothOn
-                  ? 'Tap "Connect Device" to grant Bluetooth and Location permissions.'
-                  : 'Please turn on Bluetooth first, then tap "Connect Device" to proceed.',
+                  ? 'Tap "Connect Device" to proceed to device scan.'
+                  : 'Please turn on Bluetooth first, then tap "Connect Device".',
               style: const TextStyle(
                   color: Color(0xFF5E7A99), fontSize: 13, height: 1.5),
             ),
