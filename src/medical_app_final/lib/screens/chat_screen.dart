@@ -141,8 +141,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
       // Subscribe to notifications from ESP32
       if (_rxChar != null) {
+        //await _rxChar!.setNotifyValue(true);
+        _rxSubscription = _rxChar!.onValueReceived.listen(_onDataReceived);
         await _rxChar!.setNotifyValue(true);
-        _rxSubscription = _rxChar!.lastValueStream.listen(_onDataReceived);
       }
 
       if (!mounted) return;
@@ -174,6 +175,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _onDataReceived(List<int> data) {
+    
+    debugPrint('📱 Raw data received: $data'); // ← add this
     if (data.isEmpty) return;
     final chunk = utf8.decode(data, allowMalformed: true);
     _receiveBuffer.write(chunk);
