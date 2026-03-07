@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../models/bluetooth_device.dart';
 import 'connect_device_screen.dart';
-
+import 'package:flutter/foundation.dart';
 class ScanDeviceScreen extends StatefulWidget {
   const ScanDeviceScreen({super.key});
 
@@ -92,11 +92,21 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     });
 
     try {
-      await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 30),
-      );
+      // await FlutterBluePlus.startScan(
+      //   timeout: const Duration(seconds: 30),
+      // );
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await FlutterBluePlus.startScan(
+          timeout: const Duration(seconds: 30),
+          androidUsesFineLocation: false,
+        );
+      } else {
+        await FlutterBluePlus.startScan(
+          timeout: const Duration(seconds: 30),
+        );
+      }
 
-      _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
+      _scanSubscription = FlutterBluePlus.onScanResults.listen((results) {
         for (var result in results) {
           final deviceId = result.device.remoteId.str;
 
