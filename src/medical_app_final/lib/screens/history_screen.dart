@@ -1,0 +1,538 @@
+import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
+import '../services/api_service.dart';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// History Screen — Retrieve & display stored medical readings from backend
+// ─────────────────────────────────────────────────────────────────────────────
+
+class HistoryScreen extends StatefulWidget {
+  const HistoryScreen({super.key});
+
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen>
+    with SingleTickerProviderStateMixin {
+  List<Map<String, dynamic>> _readings = [];
+  bool _loading = true;
+  String? _error;
+
+  // Filter
+  String? _filterType; // null = all types
+  String? _filterDevice; // null = all devices
+
+  // For the mini chart
+  late TabController _tabCtrl;
+
+  // Unique types and devices extracted from data
+  List<String> get _readingTypes {
+    final s = <String>{};
+    for (final r in _readings) {
+      final t = r['reading_type'];
+      if (t != null) s.add(t as String);
+    }
+    return s.toList()..sort();
+  }
+
+  List<String> get _deviceIds {
+    final s = <String>{};
+    for (final r in _readings) {
+      s.add(r['device_id'] as String);
+    }
+    return s.toList()..sort();
+  }
+
+  List<Map<String, dynamic>> get _filtered {
+    return _readings.where((r) {
+      if (_filterType != null && r['reading_type'] != _filterType) return false;
+      if (_filterDevice != null && r['device_id'] != _filterDevice)
+        return false;
+      return true;
+    }).toList();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 2, vsync: this);
+    _fetchReadings();
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchReadings() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final result = await ApiService.getReadings(limit: 200);
+    if (!mounted) return;
+    if (result.success) {
+      setState(() {
+        _readings = result.data!;
+        _loading = false;
+      });
+    } else {
+      setState(() {
+        _error = result.error;
+        _loading = false;
+      });
+    }
+  }
+
+  // ── Build ──────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F6FC),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1A8FD1),
+        elevation: 0,
+        title: const Row(
+          children: [
+            Icon(Icons.history_rounded, color: Colors.white, size: 22),
+            SizedBox(width: 10),
+            Text('Reading History',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+            onPressed: _fetchReadings,
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabCtrl,
+          indicatorColor: Colors.white,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white60,
+          tabs: const [
+            Tab(icon: Icon(Icons.list_rounded), text: 'List'),
+            Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+          ],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? _buildError()
+              : Column(
+                  children: [
+                    _buildFilters(),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabCtrl,
+                        children: [
+                          _buildList(),
+                          _buildChart(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+    );
+  }
+
+  // ── Error state ───────────────────────────────────────────────────────────
+
+  Widget _buildError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.cloud_off_rounded,
+                size: 60, color: Color(0xFFD63031)),
+            const SizedBox(height: 16),
+            Text(_error ?? 'Unknown error',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFD63031), fontSize: 15)),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _fetchReadings,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1A8FD1),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Filters row ───────────────────────────────────────────────────────────
+
+  Widget _buildFilters() {
+    if (_readings.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      child: Row(
+        children: [
+          _filterChip('All Types', _filterType == null, () {
+            setState(() => _filterType = null);
+          }),
+          ..._readingTypes.map((t) => _filterChip(
+                t,
+                _filterType == t,
+                () =>
+                    setState(() => _filterType = (_filterType == t) ? null : t),
+              )),
+          const SizedBox(width: 12),
+          ..._deviceIds.map((d) => _filterChip(
+                d.length > 14 ? '…${d.substring(d.length - 10)}' : d,
+                _filterDevice == d,
+                () => setState(
+                    () => _filterDevice = (_filterDevice == d) ? null : d),
+              )),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
+    const active = Color(0xFF1A8FD1);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? active : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+              color: selected ? active : Colors.grey.withOpacity(0.3)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+              fontSize: 12,
+              color: selected ? Colors.white : const Color(0xFF5E7A99),
+              fontWeight: selected ? FontWeight.w600 : FontWeight.normal),
+        ),
+      ),
+    );
+  }
+
+  // ── List view ─────────────────────────────────────────────────────────────
+
+  Widget _buildList() {
+    final rows = _filtered;
+    if (rows.isEmpty) {
+      return const Center(
+        child: Text('No readings found',
+            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _fetchReadings,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+        itemCount: rows.length,
+        itemBuilder: (_, i) => _buildReadingTile(rows[i], i),
+      ),
+    );
+  }
+
+  Widget _buildReadingTile(Map<String, dynamic> r, int i) {
+    final type = (r['reading_type'] as String?) ?? 'RAW';
+    final value = r['value'];
+    final unit = (r['unit'] as String?) ?? '';
+    final raw = r['raw_value'] as String? ?? '';
+    final ts = r['timestamp'] as String? ?? '';
+    final deviceId = r['device_id'] as String? ?? '';
+
+    final color = _typeColor(type);
+
+    String timeStr = ts;
+    try {
+      final dt = DateTime.parse(ts).toLocal();
+      timeStr = '${dt.day.toString().padLeft(2, '0')}/'
+          '${dt.month.toString().padLeft(2, '0')}/'
+          '${dt.year}  '
+          '${dt.hour.toString().padLeft(2, '0')}:'
+          '${dt.minute.toString().padLeft(2, '0')}:'
+          '${dt.second.toString().padLeft(2, '0')}';
+    } catch (_) {}
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: color.withOpacity(0.2)),
+        boxShadow: [
+          BoxShadow(
+            color: color.withOpacity(0.07),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(_typeIcon(type), color: color, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(type,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: color)),
+                    const Spacer(),
+                    if (value != null)
+                      Text(
+                        '${(value as num).toStringAsFixed(1)} $unit',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: color),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  raw,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.grey[500],
+                      fontFamily: 'monospace'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Icon(Icons.access_time_rounded,
+                        size: 11, color: Colors.grey[400]),
+                    const SizedBox(width: 3),
+                    Text(timeStr,
+                        style:
+                            TextStyle(fontSize: 11, color: Colors.grey[400])),
+                    const Spacer(),
+                    Icon(Icons.memory_rounded,
+                        size: 11, color: Colors.grey[400]),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: Text(
+                        deviceId.length > 12
+                            ? '${deviceId.substring(0, 10)}…'
+                            : deviceId,
+                        style: TextStyle(fontSize: 11, color: Colors.grey[400]),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Chart view ─────────────────────────────────────────────────────────────
+
+  Widget _buildChart() {
+    // Use filtered data where value is numeric, pick the selected type
+    final chartData = _filtered
+        .where((r) => r['value'] != null && r['reading_type'] != null)
+        .toList()
+        .reversed
+        .toList(); // oldest first
+
+    if (chartData.isEmpty) {
+      return const Center(
+        child: Text('No numeric data to chart',
+            style: TextStyle(color: Color(0xFF5E7A99))),
+      );
+    }
+
+    // Group by type for multi-line, but render chosen type
+    final activeType = _filterType ?? _readingTypes.firstOrNull ?? '';
+    final typeData =
+        chartData.where((r) => r['reading_type'] == activeType).toList();
+
+    if (typeData.isEmpty) {
+      return Center(
+        child: Text(
+          'Select a reading type filter\nto see its trend chart.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.grey[500], fontSize: 14, height: 1.6),
+        ),
+      );
+    }
+
+    final color = _typeColor(activeType);
+    final spots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+
+    for (int i = 0; i < typeData.length; i++) {
+      final v = (typeData[i]['value'] as num).toDouble();
+      spots.add(FlSpot(i.toDouble(), v));
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+    }
+
+    final padding = ((maxY - minY) * 0.15).clamp(1.0, double.infinity);
+    minY -= padding;
+    maxY += padding;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$activeType  trend  (${typeData.length} points)',
+            style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0D3B66)),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: LineChart(
+              LineChartData(
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  getDrawingHorizontalLine: (_) => FlLine(
+                      color: Colors.grey.withOpacity(0.15), strokeWidth: 1),
+                ),
+                titlesData: FlTitlesData(
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 42,
+                      getTitlesWidget: (v, _) => Text(
+                        v.toStringAsFixed(1),
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF5E7A99)),
+                      ),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      interval:
+                          (typeData.length / 5).ceilToDouble().clamp(1, 9999),
+                      getTitlesWidget: (v, _) => Text(
+                        '${v.toInt() + 1}',
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF5E7A99)),
+                      ),
+                    ),
+                  ),
+                  topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false)),
+                ),
+                borderData: FlBorderData(
+                  show: true,
+                  border:
+                      Border.all(color: Colors.grey.withOpacity(0.2), width: 1),
+                ),
+                minY: minY,
+                maxY: maxY,
+                lineBarsData: [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: true,
+                    color: color,
+                    barWidth: 2.5,
+                    dotData: FlDotData(
+                      show: spots.length <= 30,
+                      getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
+                          radius: 3,
+                          color: color,
+                          strokeWidth: 1,
+                          strokeColor: Colors.white),
+                    ),
+                    belowBarData: BarAreaData(
+                      show: true,
+                      color: color.withOpacity(0.08),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  Color _typeColor(String type) {
+    switch (type.toUpperCase()) {
+      case 'HR':
+        return const Color(0xFFD63031);
+      case 'SPO2':
+        return const Color(0xFF1A8FD1);
+      case 'TEMP':
+        return const Color(0xFFE8A020);
+      case 'BPSYS':
+        return const Color(0xFF6C5CE7);
+      case 'BPDIA':
+        return const Color(0xFFA29BFE);
+      case 'GLUCOSE':
+        return const Color(0xFF00B894);
+      default:
+        return const Color(0xFF5E7A99);
+    }
+  }
+
+  IconData _typeIcon(String type) {
+    switch (type.toUpperCase()) {
+      case 'HR':
+        return Icons.favorite_rounded;
+      case 'SPO2':
+        return Icons.water_drop_rounded;
+      case 'TEMP':
+        return Icons.thermostat_rounded;
+      case 'BPSYS':
+      case 'BPDIA':
+        return Icons.show_chart_rounded;
+      case 'GLUCOSE':
+        return Icons.opacity_rounded;
+      default:
+        return Icons.data_usage_rounded;
+    }
+  }
+}

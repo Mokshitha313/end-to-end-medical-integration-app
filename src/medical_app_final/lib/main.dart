@@ -1,56 +1,12 @@
 import 'package:flutter/material.dart';
 import 'bluetooth_permission_page.dart';
+import 'services/api_service.dart';
+import 'screens/history_screen.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ApiService.init(); // load stored JWT
   runApp(const MedicalApp());
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// In-memory user "database"
-// ─────────────────────────────────────────────────────────────────────────────
-
-class UserStore {
-  UserStore._();
-  static final Map<String, _User> _users = {};
-
-  static bool register({
-    required String name,
-    required String phone,
-    required String email,
-    required String password,
-  }) {
-    if (_users.containsKey(email.toLowerCase())) return false;
-    _users[email.toLowerCase()] = _User(
-      name: name,
-      phone: phone,
-      email: email.toLowerCase(),
-      password: password,
-    );
-    return true;
-  }
-
-  static _User? login({required String email, required String password}) {
-    final user = _users[email.toLowerCase()];
-    if (user == null) return null;
-    if (user.password != password) return null;
-    return user;
-  }
-
-  static bool emailExists(String email) =>
-      _users.containsKey(email.toLowerCase());
-}
-
-class _User {
-  final String name;
-  final String phone;
-  final String email;
-  final String password;
-  const _User({
-    required this.name,
-    required this.phone,
-    required this.email,
-    required this.password,
-  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,7 +25,7 @@ class MedicalApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1A8FD1)),
         useMaterial3: true,
       ),
-      home: const AuthPage(),
+      home: ApiService.isLoggedIn ? const DashboardPage() : const AuthPage(),
     );
   }
 }
@@ -88,6 +44,7 @@ class AuthPage extends StatefulWidget {
 class _AuthPageState extends State<AuthPage>
     with SingleTickerProviderStateMixin {
   bool _isLogin = true;
+  bool _isLoading = false;
   late AnimationController _animCtrl;
   late Animation<double> _fadeAnim;
 
@@ -111,8 +68,7 @@ class _AuthPageState extends State<AuthPage>
     super.initState();
     _animCtrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 350));
-    _fadeAnim =
-        CurvedAnimation(parent: _animCtrl, curve: Curves.easeInOut);
+    _fadeAnim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeInOut);
     _animCtrl.forward();
   }
 
@@ -135,52 +91,51 @@ class _AuthPageState extends State<AuthPage>
     });
   }
 
-  void _doLogin() {
+  Future<void> _doLogin() async {
     if (!_loginFormKey.currentState!.validate()) return;
-
-    final email = _loginEmailCtrl.text.trim();
-    final password = _loginPassCtrl.text;
-
-    if (!UserStore.emailExists(email)) {
-      _showSnack('No account found. Please sign up first.', isError: true);
-      return;
+    setState(() => _isLoading = true);
+    try {
+      final result = await ApiService.login(
+        email: _loginEmailCtrl.text.trim(),
+        password: _loginPassCtrl.text,
+      );
+      if (!mounted) return;
+      if (result.success) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DashboardPage()),
+        );
+      } else {
+        _showSnack(result.error ?? 'Login failed', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
-
-    final user = UserStore.login(email: email, password: password);
-    if (user == null) {
-      _showSnack('Incorrect password. Please try again.', isError: true);
-      return;
-    }
-
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomePage()),
-    );
   }
 
-  void _doSignup() {
+  Future<void> _doSignup() async {
     if (!_signupFormKey.currentState!.validate()) return;
-
-    final success = UserStore.register(
-      name: _signNameCtrl.text.trim(),
-      phone: _signPhoneCtrl.text.trim(),
-      email: _signEmailCtrl.text.trim(),
-      password: _signPassCtrl.text,
-    );
-
-    if (!success) {
-      _showSnack(
-        'An account with this email already exists. Please login.',
-        isError: true,
+    setState(() => _isLoading = true);
+    try {
+      final result = await ApiService.register(
+        name: _signNameCtrl.text.trim(),
+        phone: _signPhoneCtrl.text.trim(),
+        email: _signEmailCtrl.text.trim(),
+        password: _signPassCtrl.text,
       );
-      return;
+      if (!mounted) return;
+      if (result.success) {
+        _showSnack('Account created! Logging you in…', isError: false);
+        await Future.delayed(const Duration(milliseconds: 600));
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DashboardPage()),
+        );
+      } else {
+        _showSnack(result.error ?? 'Registration failed', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
-
-    _showSnack('Account created! You can now login.', isError: false);
-    _signNameCtrl.clear();
-    _signPhoneCtrl.clear();
-    _signEmailCtrl.clear();
-    _signPassCtrl.clear();
-    Future.delayed(const Duration(milliseconds: 800), _toggleMode);
   }
 
   void _showSnack(String msg, {required bool isError}) {
@@ -189,10 +144,9 @@ class _AuthPageState extends State<AuthPage>
       SnackBar(
         content: Text(msg, style: const TextStyle(fontSize: 14)),
         backgroundColor:
-        isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
+            isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
         behavior: SnackBarBehavior.floating,
-        shape:
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         margin: const EdgeInsets.all(16),
         duration: const Duration(seconds: 3),
       ),
@@ -205,8 +159,7 @@ class _AuthPageState extends State<AuthPage>
       backgroundColor: const Color(0xFFF0F6FC),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding:
-          const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -214,8 +167,7 @@ class _AuthPageState extends State<AuthPage>
               const SizedBox(height: 32),
               FadeTransition(
                 opacity: _fadeAnim,
-                child:
-                _isLogin ? _buildLoginForm() : _buildSignupForm(),
+                child: _isLogin ? _buildLoginForm() : _buildSignupForm(),
               ),
               const SizedBox(height: 20),
               _buildToggleRow(),
@@ -288,8 +240,7 @@ class _AuthPageState extends State<AuthPage>
         const SizedBox(height: 5),
         Text(
           _isLogin ? 'Login to your account' : 'Create a new account',
-          style:
-          const TextStyle(fontSize: 14, color: Color(0xFF5E7A99)),
+          style: const TextStyle(fontSize: 14, color: Color(0xFF5E7A99)),
         ),
       ],
     );
@@ -325,8 +276,7 @@ class _AuthPageState extends State<AuthPage>
               obscure: _loginObscure,
               suffixIcon: _eyeIcon(
                 obscure: _loginObscure,
-                onTap: () =>
-                    setState(() => _loginObscure = !_loginObscure),
+                onTap: () => setState(() => _loginObscure = !_loginObscure),
               ),
               validator: (v) {
                 if (v == null || v.isEmpty) return 'Password is required';
@@ -335,6 +285,10 @@ class _AuthPageState extends State<AuthPage>
             ),
             const SizedBox(height: 24),
             _primaryButton('LOGIN', _doLogin),
+            if (_isLoading) ...[
+              const SizedBox(height: 12),
+              const Center(child: CircularProgressIndicator(strokeWidth: 2))
+            ],
           ],
         ),
       ),
@@ -396,8 +350,7 @@ class _AuthPageState extends State<AuthPage>
               obscure: _signObscure,
               suffixIcon: _eyeIcon(
                 obscure: _signObscure,
-                onTap: () =>
-                    setState(() => _signObscure = !_signObscure),
+                onTap: () => setState(() => _signObscure = !_signObscure),
               ),
               validator: (v) {
                 if (v == null || v.isEmpty) return 'Password is required';
@@ -408,6 +361,10 @@ class _AuthPageState extends State<AuthPage>
             ),
             const SizedBox(height: 24),
             _primaryButton('CREATE ACCOUNT', _doSignup),
+            if (_isLoading) ...[
+              const SizedBox(height: 12),
+              const Center(child: CircularProgressIndicator(strokeWidth: 2))
+            ],
           ],
         ),
       ),
@@ -477,15 +434,12 @@ class _AuthPageState extends State<AuthPage>
       style: const TextStyle(color: Color(0xFF0D3B66), fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle:
-        const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
-        prefixIcon:
-        Icon(icon, color: const Color(0xFF1A8FD1), size: 20),
+        labelStyle: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
+        prefixIcon: Icon(icon, color: const Color(0xFF1A8FD1), size: 20),
         suffixIcon: suffixIcon,
         filled: true,
         fillColor: const Color(0xFFF0F6FC),
-        errorStyle:
-        const TextStyle(color: Color(0xFFD63031), fontSize: 12),
+        errorStyle: const TextStyle(color: Color(0xFFD63031), fontSize: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -496,32 +450,26 @@ class _AuthPageState extends State<AuthPage>
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide:
-          const BorderSide(color: Color(0xFF1A8FD1), width: 1.5),
+          borderSide: const BorderSide(color: Color(0xFF1A8FD1), width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide:
-          const BorderSide(color: Color(0xFFD63031), width: 1.2),
+          borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.2),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide:
-          const BorderSide(color: Color(0xFFD63031), width: 1.5),
+          borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.5),
         ),
         contentPadding:
-        const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
       ),
     );
   }
 
-  Widget _eyeIcon(
-      {required bool obscure, required VoidCallback onTap}) {
+  Widget _eyeIcon({required bool obscure, required VoidCallback onTap}) {
     return IconButton(
       icon: Icon(
-        obscure
-            ? Icons.visibility_off_outlined
-            : Icons.visibility_outlined,
+        obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
         color: const Color(0xFF5E7A99),
         size: 20,
       ),
@@ -536,8 +484,7 @@ class _AuthPageState extends State<AuthPage>
         backgroundColor: const Color(0xFF1A8FD1),
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(vertical: 15),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         elevation: 4,
         shadowColor: const Color(0xFF1A8FD1).withOpacity(0.4),
       ),
@@ -557,11 +504,8 @@ class _AuthPageState extends State<AuthPage>
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(
-          _isLogin
-              ? "Don't have an account? "
-              : 'Already have an account? ',
-          style:
-          const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
+          _isLogin ? "Don't have an account? " : 'Already have an account? ',
+          style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
         ),
         GestureDetector(
           onTap: _toggleMode,
@@ -620,7 +564,8 @@ class _StethoscopePainter extends CustomPainter {
     canvas.drawPath(tubePath, paint);
 
     // Left ear tip
-    canvas.drawCircle(Offset(cx - 20, cy - 18), 3, paint..style = PaintingStyle.fill);
+    canvas.drawCircle(
+        Offset(cx - 20, cy - 18), 3, paint..style = PaintingStyle.fill);
     // Right ear tip
     canvas.drawCircle(Offset(cx + 20, cy - 18), 3, paint);
 
@@ -633,14 +578,321 @@ class _StethoscopePainter extends CustomPainter {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Home Page — points to Bluetooth Permission Page
+// Dashboard Page
 // ─────────────────────────────────────────────────────────────────────────────
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  int _readingCount = 0;
+  bool _loadingCount = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats();
+  }
+
+  Future<void> _loadStats() async {
+    final count = await ApiService.getReadingCount();
+    if (mounted)
+      setState(() {
+        _readingCount = count;
+        _loadingCount = false;
+      });
+  }
+
+  Future<void> _logout() async {
+    await ApiService.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const AuthPage()),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const BluetoothPermissionPage();   // ← Points to permission page
+    final user = ApiService.currentUser;
+    final name = user?['name'] as String? ?? 'User';
+    final email = user?['email'] as String? ?? '';
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F6FC),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1A8FD1),
+        elevation: 0,
+        automaticallyImplyLeading: false,
+        title: const Row(
+          children: [
+            Icon(Icons.medical_services_rounded, color: Colors.white, size: 22),
+            SizedBox(width: 10),
+            Text('MediCare',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 20)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout, color: Colors.white),
+            tooltip: 'Logout',
+            onPressed: _logout,
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _loadStats,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── Profile card ───────────────────────────────────────────────
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF1A8FD1), Color(0xFF0D5C8E)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1A8FD1).withOpacity(0.35),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 30,
+                      backgroundColor: Colors.white.withOpacity(0.2),
+                      child: Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 26,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Welcome back,',
+                              style: TextStyle(
+                                  color: Colors.white.withOpacity(0.8),
+                                  fontSize: 13)),
+                          Text(name,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 2),
+                          Text(email,
+                              style: TextStyle(
+                                  color: Colors.white.withOpacity(0.7),
+                                  fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              // ── Stats card ─────────────────────────────────────────────────
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A8FD1).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.favorite_rounded,
+                          color: Color(0xFF1A8FD1), size: 26),
+                    ),
+                    const SizedBox(width: 16),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Total Readings Stored',
+                            style: TextStyle(
+                                color: Color(0xFF5E7A99), fontSize: 13)),
+                        const SizedBox(height: 2),
+                        _loadingCount
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : Text(
+                                '$_readingCount',
+                                style: const TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0D3B66)),
+                              ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 28),
+
+              const Text(
+                'ACTIONS',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF5E7A99),
+                    letterSpacing: 1.5),
+              ),
+              const SizedBox(height: 12),
+
+              // ── Scan & Connect button ──────────────────────────────────────
+              _DashboardActionCard(
+                icon: Icons.bluetooth_searching_rounded,
+                color: const Color(0xFF1A8FD1),
+                title: 'Scan & Connect Device',
+                subtitle: 'Discover nearby BLE medical devices',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const BluetoothPermissionPage()),
+                ).then((_) => _loadStats()),
+              ),
+
+              const SizedBox(height: 14),
+
+              // ── View History button ────────────────────────────────────────
+              _DashboardActionCard(
+                icon: Icons.history_rounded,
+                color: const Color(0xFF0D9E8A),
+                title: 'View Reading History',
+                subtitle: 'Browse all stored medical readings',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const HistoryScreen()),
+                ).then((_) => _loadStats()),
+              ),
+
+              const SizedBox(height: 40),
+
+              Center(
+                child: Text(
+                  'MediCare v1.0  •  Team 18',
+                  style: TextStyle(color: Colors.grey[400], fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dashboard action card helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _DashboardActionCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _DashboardActionCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      elevation: 2,
+      shadowColor: color.withOpacity(0.15),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: color, size: 28),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0D3B66))),
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        style:
+                            TextStyle(fontSize: 13, color: Colors.grey[500])),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: Colors.grey[400]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Legacy alias kept so BluetoothPermissionPage can still navigate here if needed
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+  @override
+  Widget build(BuildContext context) => const DashboardPage();
 }

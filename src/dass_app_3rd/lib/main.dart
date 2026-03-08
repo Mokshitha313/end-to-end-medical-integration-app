@@ -369,10 +369,12 @@ class _AuthPageState extends State<AuthPage>
               icon: Icons.phone_outlined,
               keyboardType: TextInputType.phone,
               validator: (v) {
-                if (v == null || v.trim().isEmpty)
+                if (v == null || v.trim().isEmpty) {
                   return 'Phone number is required';
-                if (v.trim().length < 10)
+                }
+                if (v.trim().length < 10) {
                   return 'Enter a valid 10-digit phone number';
+                }
                 return null;
               },
             ),
@@ -401,8 +403,9 @@ class _AuthPageState extends State<AuthPage>
               ),
               validator: (v) {
                 if (v == null || v.isEmpty) return 'Password is required';
-                if (v.length < 6)
+                if (v.length < 6) {
                   return 'Password must be at least 6 characters';
+                }
                 return null;
               },
             ),

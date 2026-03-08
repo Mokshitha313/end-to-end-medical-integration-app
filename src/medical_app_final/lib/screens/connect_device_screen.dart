@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../models/bluetooth_device.dart';
 import 'chat_screen.dart';
+import 'live_data_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Part 4 – Select & Connect to ESP32
@@ -130,6 +131,15 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
           device: widget.device.bleDevice,
           deviceName: widget.device.name,
         ),
+      ),
+    );
+  }
+
+  void _openLiveMonitor() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LiveDataScreen(device: widget.device),
       ),
     );
   }
@@ -573,6 +583,21 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ElevatedButton.icon(
+            onPressed: _openLiveMonitor,
+            icon: const Icon(Icons.monitor_heart_rounded),
+            label: const Text('LIVE MONITOR',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1A8FD1),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 54),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+              elevation: 3,
+            ),
+          ),
+          const SizedBox(height: 12),
           ElevatedButton.icon(
             onPressed: _openChat,
             icon: const Icon(Icons.chat_rounded),
