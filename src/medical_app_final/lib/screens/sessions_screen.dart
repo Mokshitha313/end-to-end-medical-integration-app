@@ -1,0 +1,882 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
+import '../services/api_service.dart';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SessionsScreen — list all recorded sessions
+// Place at: lib/screens/sessions_screen.dart
+// ─────────────────────────────────────────────────────────────────────────────
+
+class SessionsScreen extends StatefulWidget {
+  const SessionsScreen({super.key});
+
+  @override
+  State<SessionsScreen> createState() => _SessionsScreenState();
+}
+
+class _SessionsScreenState extends State<SessionsScreen> {
+  List<Map<String, dynamic>> _sessions = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchSessions();
+  }
+
+  Future<void> _fetchSessions() async {
+    setState(() { _loading = true; _error = null; });
+    final result = await ApiService.getSessions(limit: 100);
+    if (!mounted) return;
+    if (result.success) {
+      setState(() { _sessions = result.data!; _loading = false; });
+    } else {
+      setState(() { _error = result.error; _loading = false; });
+    }
+  }
+
+  Future<void> _deleteSession(String sessionId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Delete Session',
+            style: TextStyle(color: Color(0xFF0D3B66), fontWeight: FontWeight.bold)),
+        content: const Text(
+          'This will permanently delete this session and all its readings. Are you sure?',
+          style: TextStyle(color: Color(0xFF5E7A99), height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF5E7A99))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD63031),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final ok = await ApiService.deleteSession(sessionId);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _sessions.removeWhere((s) => s['session_id'] == sessionId));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Session deleted'),
+        backgroundColor: Color(0xFF0D9E8A),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F6FC),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1A8FD1),
+        elevation: 0,
+        title: const Row(
+          children: [
+            Icon(Icons.folder_special_rounded, color: Colors.white, size: 22),
+            SizedBox(width: 10),
+            Text('Recorded Sessions',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+            onPressed: _fetchSessions,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? _buildError()
+              : _sessions.isEmpty
+                  ? _buildEmpty()
+                  : _buildList(),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 60, color: Color(0xFFD63031)),
+          const SizedBox(height: 16),
+          Text(_error!, textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFD63031), fontSize: 15)),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: _fetchSessions,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1A8FD1),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 90,
+            height: 90,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A8FD1).withOpacity(0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.folder_open_rounded,
+                size: 48, color: Color(0xFF1A8FD1)),
+          ),
+          const SizedBox(height: 20),
+          const Text('No sessions recorded yet',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0D3B66))),
+          const SizedBox(height: 8),
+          Text(
+            'Connect a device and tap\n"START RECORDING" to begin',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, color: Colors.grey[500], height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    return RefreshIndicator(
+      onRefresh: _fetchSessions,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        itemCount: _sessions.length,
+        itemBuilder: (_, i) => _buildSessionCard(_sessions[i]),
+      ),
+    );
+  }
+
+  Widget _buildSessionCard(Map<String, dynamic> session) {
+    final sessionId   = session['session_id'] as String;
+    final deviceName  = session['device_name'] as String? ?? 'Unknown';
+    final status      = session['status']      as String? ?? 'unknown';
+    final count       = session['reading_count'] as int? ?? 0;
+    final params      = (session['params_recorded'] as List?)?.cast<String>() ?? [];
+    final durationS   = session['duration_seconds'] as int?;
+    final startStr    = session['started_at'] as String? ?? '';
+    final endStr      = session['ended_at']   as String?;
+
+    final isCompleted  = status == 'completed';
+    final isRecording  = status == 'recording';
+    final statusColor  = isCompleted
+        ? const Color(0xFF0D9E8A)
+        : isRecording
+            ? const Color(0xFFD63031)
+            : const Color(0xFFE8A020);
+
+    String startLabel = startStr;
+    String endLabel   = endStr ?? '—';
+    try {
+      final dt = DateTime.parse(startStr).toLocal();
+      startLabel =
+          '${dt.day.toString().padLeft(2,'0')}/${dt.month.toString().padLeft(2,'0')}/${dt.year}  '
+          '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}';
+      if (endStr != null) {
+        final de = DateTime.parse(endStr).toLocal();
+        endLabel = '${de.hour.toString().padLeft(2,'0')}:${de.minute.toString().padLeft(2,'0')}';
+      }
+    } catch (_) {}
+
+    String durationLabel = '—';
+    if (durationS != null) {
+      final m = (durationS ~/ 60).toString().padLeft(2, '0');
+      final s = (durationS  % 60).toString().padLeft(2, '0');
+      durationLabel = '$m:$s';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: statusColor.withOpacity(0.2), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: statusColor.withOpacity(0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => SessionDetailScreen(
+                sessionId:  sessionId,
+                deviceName: deviceName,
+                startLabel: startLabel,
+                params:     params,
+              ),
+            ),
+          ),
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // ── Header row ───────────────────────────────────────────
+                Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        isCompleted
+                            ? Icons.check_circle_rounded
+                            : isRecording
+                                ? Icons.fiber_manual_record
+                                : Icons.warning_rounded,
+                        color: statusColor, size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(deviceName,
+                              style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0D3B66))),
+                          const SizedBox(height: 2),
+                          Text(startLabel,
+                              style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+                        ],
+                      ),
+                    ),
+                    // Status badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        isRecording ? 'LIVE' : status.toUpperCase(),
+                        style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: statusColor),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // ── Stats row ─────────────────────────────────────────────
+                Row(
+                  children: [
+                    _statChip(Icons.data_usage_rounded, '$count readings',
+                        const Color(0xFF1A8FD1)),
+                    const SizedBox(width: 8),
+                    _statChip(Icons.timer_rounded, durationLabel,
+                        const Color(0xFF6C5CE7)),
+                    const SizedBox(width: 8),
+                    if (endStr != null)
+                      _statChip(Icons.stop_circle_outlined, 'End $endLabel',
+                          const Color(0xFF0D9E8A)),
+                  ],
+                ),
+                // ── Param tags ────────────────────────────────────────────
+                if (params.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6, runSpacing: 4,
+                    children: params.map((p) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: _paramColor(p).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(p,
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _paramColor(p))),
+                    )).toList(),
+                  ),
+                ],
+                // ── Actions row ───────────────────────────────────────────
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SessionDetailScreen(
+                              sessionId:  sessionId,
+                              deviceName: deviceName,
+                              startLabel: startLabel,
+                              params:     params,
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.visibility_rounded, size: 16),
+                        label: const Text('View'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1A8FD1),
+                          side: BorderSide(
+                              color: const Color(0xFF1A8FD1).withOpacity(0.4)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => _deleteSession(sessionId),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                      label: const Text('Delete'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFD63031),
+                        side: BorderSide(
+                            color: const Color(0xFFD63031).withOpacity(0.4)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        padding:
+                            const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _statChip(IconData icon, String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11, color: color, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  Color _paramColor(String p) {
+    switch (p.toUpperCase()) {
+      case 'TEMP':    return const Color(0xFFE8A020);
+      case 'HUM':     return const Color(0xFF1A8FD1);
+      case 'HR':      return const Color(0xFFD63031);
+      case 'SPO2':    return const Color(0xFF0D9E8A);
+      case 'BPSYS':   return const Color(0xFF6C5CE7);
+      case 'BPDIA':   return const Color(0xFFA29BFE);
+      case 'GLUCOSE': return const Color(0xFF00B894);
+      default:        return const Color(0xFF5E7A99);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SessionDetailScreen — charts + list of readings for one session
+// ─────────────────────────────────────────────────────────────────────────────
+
+class SessionDetailScreen extends StatefulWidget {
+  final String sessionId;
+  final String deviceName;
+  final String startLabel;
+  final List<String> params;
+
+  const SessionDetailScreen({
+    super.key,
+    required this.sessionId,
+    required this.deviceName,
+    required this.startLabel,
+    required this.params,
+  });
+
+  @override
+  State<SessionDetailScreen> createState() => _SessionDetailScreenState();
+}
+
+class _SessionDetailScreenState extends State<SessionDetailScreen>
+    with SingleTickerProviderStateMixin {
+  List<Map<String, dynamic>> _readings = [];
+  bool _loading = true;
+  String? _error;
+
+  late TabController _tabCtrl;
+  String? _selectedParam;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 2, vsync: this);
+    if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
+    _fetchReadings();
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchReadings() async {
+    setState(() { _loading = true; _error = null; });
+    final result = await ApiService.getSessionReadings(widget.sessionId);
+    if (!mounted) return;
+    if (result.success) {
+      setState(() { _readings = result.data!; _loading = false; });
+    } else {
+      setState(() { _error = result.error; _loading = false; });
+    }
+  }
+
+  List<String> get _availableParams {
+    final s = <String>{};
+    for (final r in _readings) {
+      final t = r['reading_type'] as String?;
+      if (t != null) s.add(t);
+    }
+    return s.toList()..sort();
+  }
+
+  List<Map<String, dynamic>> get _paramReadings {
+    if (_selectedParam == null) return _readings;
+    return _readings.where((r) => r['reading_type'] == _selectedParam).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F6FC),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1A8FD1),
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.deviceName,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16)),
+            Text(widget.startLabel,
+                style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          ],
+        ),
+        bottom: TabBar(
+          controller: _tabCtrl,
+          indicatorColor: Colors.white,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white60,
+          tabs: const [
+            Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+            Tab(icon: Icon(Icons.list_rounded),       text: 'Readings'),
+          ],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? _buildError()
+              : Column(
+                  children: [
+                    _buildParamSelector(),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabCtrl,
+                        children: [_buildChart(), _buildList()],
+                      ),
+                    ),
+                  ],
+                ),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 60, color: Color(0xFFD63031)),
+          const SizedBox(height: 16),
+          Text(_error!, textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFD63031))),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: _fetchReadings,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1A8FD1),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildParamSelector() {
+    final params = _availableParams;
+    if (params.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      child: Row(
+        children: params.map((p) {
+          final selected = _selectedParam == p;
+          final color = _paramColor(p);
+          return GestureDetector(
+            onTap: () => setState(() => _selectedParam = p),
+            child: Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: selected ? color : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                    color: selected ? color : Colors.grey.withOpacity(0.3)),
+              ),
+              child: Text(p,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: selected ? Colors.white : const Color(0xFF5E7A99),
+                      fontWeight:
+                          selected ? FontWeight.w600 : FontWeight.normal)),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildChart() {
+    final data = _paramReadings;
+    if (data.isEmpty) {
+      return Center(
+        child: Text(
+          _selectedParam == null
+              ? 'No data in this session'
+              : 'No data for $_selectedParam',
+          style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
+        ),
+      );
+    }
+
+    final color = _paramColor(_selectedParam ?? '');
+    final spots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+    final times = <String>[];
+
+    for (int i = 0; i < data.length; i++) {
+      final v = (data[i]['value'] as num?)?.toDouble();
+      if (v == null) continue;
+      spots.add(FlSpot(i.toDouble(), v));
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+      times.add(data[i]['timestamp'] as String? ?? '');
+    }
+
+    if (spots.isEmpty) {
+      return const Center(child: Text('No numeric data',
+          style: TextStyle(color: Color(0xFF5E7A99))));
+    }
+
+    final pad = ((maxY - minY) * 0.15).clamp(1.0, double.infinity);
+
+    // Summary stats
+    final values = spots.map((s) => s.y).toList();
+    final avg = values.reduce((a, b) => a + b) / values.length;
+    final unit = (data.first['unit'] as String?) ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Column(
+        children: [
+          // ── Stats summary row ──────────────────────────────────────────
+          Row(
+            children: [
+              _miniStat('Min', minY.toStringAsFixed(1), color),
+              const SizedBox(width: 8),
+              _miniStat('Avg', avg.toStringAsFixed(1), color),
+              const SizedBox(width: 8),
+              _miniStat('Max', maxY.toStringAsFixed(1), color),
+              const Spacer(),
+              Text('${spots.length} pts · $unit',
+                  style: TextStyle(color: Colors.grey[400], fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ── Chart ──────────────────────────────────────────────────────
+          Expanded(
+            child: LineChart(
+              LineChartData(
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  getDrawingHorizontalLine: (_) => FlLine(
+                      color: Colors.grey.withOpacity(0.15), strokeWidth: 1),
+                ),
+                titlesData: FlTitlesData(
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 44,
+                      getTitlesWidget: (v, _) => Text(
+                        v.toStringAsFixed(1),
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF5E7A99)),
+                      ),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      interval: (spots.length / 5).ceilToDouble().clamp(1, 9999),
+                      getTitlesWidget: (v, _) {
+                        final idx = v.toInt();
+                        if (idx < 0 || idx >= times.length) {
+                          return const Text('');
+                        }
+                        try {
+                          final dt = DateTime.parse(times[idx]).toLocal();
+                          return Text(
+                            '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}',
+                            style: const TextStyle(
+                                fontSize: 9, color: Color(0xFF5E7A99)),
+                          );
+                        } catch (_) {
+                          return Text('${idx + 1}',
+                              style: const TextStyle(
+                                  fontSize: 9, color: Color(0xFF5E7A99)));
+                        }
+                      },
+                    ),
+                  ),
+                  topTitles:   const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                ),
+                borderData: FlBorderData(
+                    show: true,
+                    border: Border.all(
+                        color: Colors.grey.withOpacity(0.2), width: 1)),
+                minY: minY - pad,
+                maxY: maxY + pad,
+                lineBarsData: [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: true,
+                    color: color,
+                    barWidth: 2.5,
+                    dotData: FlDotData(
+                      show: spots.length <= 40,
+                      getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
+                          radius: 3,
+                          color: color,
+                          strokeWidth: 1.5,
+                          strokeColor: Colors.white),
+                    ),
+                    belowBarData: BarAreaData(
+                        show: true, color: color.withOpacity(0.1)),
+                  ),
+                ],
+                lineTouchData: LineTouchData(
+                  touchTooltipData: LineTouchTooltipData(
+                    getTooltipItems: (spots) => spots.map((s) {
+                      final idx = s.x.toInt();
+                      String time = '';
+                      try {
+                        if (idx >= 0 && idx < times.length) {
+                          final dt = DateTime.parse(times[idx]).toLocal();
+                          time = '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}:${dt.second.toString().padLeft(2,'0')}';
+                        }
+                      } catch (_) {}
+                      return LineTooltipItem(
+                        '${s.y.toStringAsFixed(1)} $unit\n$time',
+                        TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniStat(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(value,
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+          Text(label,
+              style: TextStyle(fontSize: 10, color: color.withOpacity(0.75))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    final data = _paramReadings;
+    if (data.isEmpty) {
+      return const Center(
+          child: Text('No readings found',
+              style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+      itemCount: data.length,
+      itemBuilder: (_, i) => _buildReadingTile(data[i], i),
+    );
+  }
+
+  Widget _buildReadingTile(Map<String, dynamic> r, int index) {
+    final type  = (r['reading_type'] as String?) ?? 'RAW';
+    final value = r['value'];
+    final unit  = (r['unit'] as String?)      ?? '';
+    final raw   = (r['raw_value'] as String?) ?? '';
+    final ts    = (r['timestamp'] as String?) ?? '';
+
+    final color = _paramColor(type);
+
+    String timeStr = ts;
+    try {
+      final dt = DateTime.parse(ts).toLocal();
+      timeStr =
+          '${dt.hour.toString().padLeft(2,'0')}:'
+          '${dt.minute.toString().padLeft(2,'0')}:'
+          '${dt.second.toString().padLeft(2,'0')}';
+    } catch (_) {}
+
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(0.15)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34, height: 34,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Center(
+              child: Text('${index + 1}',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.bold, color: color)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(raw,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey[500],
+                        fontFamily: 'monospace'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          if (value != null) ...[
+            Text(
+              '${(value as num).toStringAsFixed(1)} $unit',
+              style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.bold, color: color),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Text(timeStr,
+              style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+        ],
+      ),
+    );
+  }
+
+  Color _paramColor(String p) {
+    switch (p.toUpperCase()) {
+      case 'TEMP':    return const Color(0xFFE8A020);
+      case 'HUM':     return const Color(0xFF1A8FD1);
+      case 'HR':      return const Color(0xFFD63031);
+      case 'SPO2':    return const Color(0xFF0D9E8A);
+      case 'BPSYS':   return const Color(0xFF6C5CE7);
+      case 'BPDIA':   return const Color(0xFFA29BFE);
+      case 'GLUCOSE': return const Color(0xFF00B894);
+      default:        return const Color(0xFF5E7A99);
+    }
+  }
+}

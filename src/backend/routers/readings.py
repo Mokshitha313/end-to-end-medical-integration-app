@@ -1,3 +1,10 @@
+"""
+MediCare — Readings Router (updated)
+Added optional session_id field so readings can be linked to a session.
+
+Replace: src/backend/routers/readings.py
+"""
+
 from fastapi import APIRouter, Depends, Query
 from datetime import datetime, timezone
 from typing import Optional
@@ -18,16 +25,24 @@ async def store_reading(
     db = get_database()
     user_id = str(current_user["_id"])
     now = datetime.now(timezone.utc)
-    result = await db.readings.insert_one({
-        "user_id": user_id,
-        "device_id": data.device_id,
-        "raw_value": data.raw_value,
-        "reading_type": data.reading_type,
-        "value": data.value,
-        "unit": data.unit,
-        "timestamp": now,
+
+    doc = {
+        "user_id":        user_id,
+        "device_id":      data.device_id,
+        "raw_value":      data.raw_value,
+        "reading_type":   data.reading_type,
+        "value":          data.value,
+        "unit":           data.unit,
+        "timestamp":      now,
         "connection_mode": data.connection_mode,
-    })
+    }
+
+    # Link to session if provided
+    if hasattr(data, "session_id") and data.session_id:
+        doc["session_id"] = data.session_id
+
+    result = await db.readings.insert_one(doc)
+
     return ReadingResponse(
         id=str(result.inserted_id),
         user_id=user_id,
@@ -46,7 +61,7 @@ async def get_readings(
     current_user: dict = Depends(get_current_user),
     device_id: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    skip: int = Query(0, ge=0),
+    skip:  int = Query(0, ge=0),
 ):
     db = get_database()
     user_id = str(current_user["_id"])

@@ -2,16 +2,13 @@ import 'package:flutter/material.dart';
 import 'bluetooth_permission_page.dart';
 import 'services/api_service.dart';
 import 'screens/history_screen.dart';
+import 'screens/sessions_screen.dart';   // ← NEW
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await ApiService.init(); // load stored JWT
+  await ApiService.init();
   runApp(const MedicalApp());
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// App
-// ─────────────────────────────────────────────────────────────────────────────
 
 class MedicalApp extends StatelessWidget {
   const MedicalApp({super.key});
@@ -48,19 +45,17 @@ class _AuthPageState extends State<AuthPage>
   late AnimationController _animCtrl;
   late Animation<double> _fadeAnim;
 
-  // Login fields
   final _loginEmailCtrl = TextEditingController();
-  final _loginPassCtrl = TextEditingController();
+  final _loginPassCtrl  = TextEditingController();
   bool _loginObscure = true;
 
-  // Signup fields
-  final _signNameCtrl = TextEditingController();
+  final _signNameCtrl  = TextEditingController();
   final _signPhoneCtrl = TextEditingController();
   final _signEmailCtrl = TextEditingController();
-  final _signPassCtrl = TextEditingController();
+  final _signPassCtrl  = TextEditingController();
   bool _signObscure = true;
 
-  final _loginFormKey = GlobalKey<FormState>();
+  final _loginFormKey  = GlobalKey<FormState>();
   final _signupFormKey = GlobalKey<FormState>();
 
   @override
@@ -75,12 +70,9 @@ class _AuthPageState extends State<AuthPage>
   @override
   void dispose() {
     _animCtrl.dispose();
-    _loginEmailCtrl.dispose();
-    _loginPassCtrl.dispose();
-    _signNameCtrl.dispose();
-    _signPhoneCtrl.dispose();
-    _signEmailCtrl.dispose();
-    _signPassCtrl.dispose();
+    _loginEmailCtrl.dispose(); _loginPassCtrl.dispose();
+    _signNameCtrl.dispose();   _signPhoneCtrl.dispose();
+    _signEmailCtrl.dispose();  _signPassCtrl.dispose();
     super.dispose();
   }
 
@@ -102,8 +94,7 @@ class _AuthPageState extends State<AuthPage>
       if (!mounted) return;
       if (result.success) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const DashboardPage()),
-        );
+            MaterialPageRoute(builder: (_) => const DashboardPage()));
       } else {
         _showSnack(result.error ?? 'Login failed', isError: true);
       }
@@ -117,9 +108,9 @@ class _AuthPageState extends State<AuthPage>
     setState(() => _isLoading = true);
     try {
       final result = await ApiService.register(
-        name: _signNameCtrl.text.trim(),
-        phone: _signPhoneCtrl.text.trim(),
-        email: _signEmailCtrl.text.trim(),
+        name:     _signNameCtrl.text.trim(),
+        phone:    _signPhoneCtrl.text.trim(),
+        email:    _signEmailCtrl.text.trim(),
         password: _signPassCtrl.text,
       );
       if (!mounted) return;
@@ -128,8 +119,7 @@ class _AuthPageState extends State<AuthPage>
         await Future.delayed(const Duration(milliseconds: 600));
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const DashboardPage()),
-        );
+            MaterialPageRoute(builder: (_) => const DashboardPage()));
       } else {
         _showSnack(result.error ?? 'Registration failed', isError: true);
       }
@@ -140,17 +130,15 @@ class _AuthPageState extends State<AuthPage>
 
   void _showSnack(String msg, {required bool isError}) {
     ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg, style: const TextStyle(fontSize: 14)),
-        backgroundColor:
-            isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, style: const TextStyle(fontSize: 14)),
+      backgroundColor:
+          isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      margin: const EdgeInsets.all(16),
+      duration: const Duration(seconds: 3),
+    ));
   }
 
   @override
@@ -178,65 +166,42 @@ class _AuthPageState extends State<AuthPage>
     );
   }
 
-  // ── Header with stethoscope image ──────────────────────────────────────────
-
   Widget _buildHeader() {
     return Column(
       children: [
         const SizedBox(height: 10),
-
-        // Circular container with stethoscope/heart image
         Container(
-          width: 110,
-          height: 110,
+          width: 110, height: 110,
           decoration: BoxDecoration(
             color: const Color(0xFF1A8FD1),
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFF1A8FD1).withOpacity(0.40),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
+                blurRadius: 24, offset: const Offset(0, 10),
               ),
             ],
           ),
           child: ClipOval(
             child: Image.network(
-              // Stethoscope SVG rendered as PNG via open-source CDN
               'https://img.icons8.com/ios-filled/100/ffffff/stethoscope.png',
-              width: 110,
-              height: 110,
-              fit: BoxFit.cover,
-              // Fallback: show heart icon while loading or on error
+              width: 110, height: 110, fit: BoxFit.cover,
               loadingBuilder: (context, child, loadingProgress) {
                 if (loadingProgress == null) return child;
                 return const Center(
-                  child: CircularProgressIndicator(
-                    color: Colors.white,
-                    strokeWidth: 2.5,
-                  ),
-                );
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2.5));
               },
-              errorBuilder: (context, error, stackTrace) {
-                // Fallback to a painted stethoscope using CustomPaint
-                return const Center(
-                  child: _StethoscopeIcon(),
-                );
-              },
+              errorBuilder: (context, error, stackTrace) =>
+                  const Center(child: _StethoscopeIcon()),
             ),
           ),
         ),
-
         const SizedBox(height: 16),
-        const Text(
-          'MediCare',
-          style: TextStyle(
-            fontSize: 30,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF0D3B66),
-            letterSpacing: 1.2,
-          ),
-        ),
+        const Text('MediCare',
+            style: TextStyle(
+                fontSize: 30, fontWeight: FontWeight.bold,
+                color: Color(0xFF0D3B66), letterSpacing: 1.2)),
         const SizedBox(height: 5),
         Text(
           _isLogin ? 'Login to your account' : 'Create a new account',
@@ -245,8 +210,6 @@ class _AuthPageState extends State<AuthPage>
       ],
     );
   }
-
-  // ── Login Form ─────────────────────────────────────────────────────────────
 
   Widget _buildLoginForm() {
     return _card(
@@ -257,45 +220,35 @@ class _AuthPageState extends State<AuthPage>
           children: [
             _sectionLabel('LOGIN'),
             const SizedBox(height: 20),
-            _field(
-              controller: _loginEmailCtrl,
-              label: 'Email Address',
-              icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress,
-              validator: (v) {
-                if (v == null || v.trim().isEmpty) return 'Email is required';
-                if (!v.contains('@')) return 'Enter a valid email';
-                return null;
-              },
-            ),
+            _field(controller: _loginEmailCtrl, label: 'Email Address',
+                icon: Icons.email_outlined,
+                keyboardType: TextInputType.emailAddress,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Email is required';
+                  if (!v.contains('@')) return 'Enter a valid email';
+                  return null;
+                }),
             const SizedBox(height: 16),
-            _field(
-              controller: _loginPassCtrl,
-              label: 'Password',
-              icon: Icons.lock_outline,
-              obscure: _loginObscure,
-              suffixIcon: _eyeIcon(
-                obscure: _loginObscure,
-                onTap: () => setState(() => _loginObscure = !_loginObscure),
-              ),
-              validator: (v) {
-                if (v == null || v.isEmpty) return 'Password is required';
-                return null;
-              },
-            ),
+            _field(controller: _loginPassCtrl, label: 'Password',
+                icon: Icons.lock_outline, obscure: _loginObscure,
+                suffixIcon: _eyeIcon(
+                    obscure: _loginObscure,
+                    onTap: () => setState(() => _loginObscure = !_loginObscure)),
+                validator: (v) {
+                  if (v == null || v.isEmpty) return 'Password is required';
+                  return null;
+                }),
             const SizedBox(height: 24),
             _primaryButton('LOGIN', _doLogin),
             if (_isLoading) ...[
               const SizedBox(height: 12),
-              const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              const Center(child: CircularProgressIndicator(strokeWidth: 2)),
             ],
           ],
         ),
       ),
     );
   }
-
-  // ── Signup Form ────────────────────────────────────────────────────────────
 
   Widget _buildSignupForm() {
     return _card(
@@ -306,75 +259,53 @@ class _AuthPageState extends State<AuthPage>
           children: [
             _sectionLabel('SIGN UP'),
             const SizedBox(height: 20),
-            _field(
-              controller: _signNameCtrl,
-              label: 'Full Name',
-              icon: Icons.person_outline,
-              validator: (v) {
-                if (v == null || v.trim().isEmpty) return 'Name is required';
-                if (v.trim().length < 2) return 'Enter a valid name';
-                return null;
-              },
-            ),
+            _field(controller: _signNameCtrl, label: 'Full Name',
+                icon: Icons.person_outline,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Name is required';
+                  if (v.trim().length < 2) return 'Enter a valid name';
+                  return null;
+                }),
             const SizedBox(height: 16),
-            _field(
-              controller: _signPhoneCtrl,
-              label: 'Phone Number',
-              icon: Icons.phone_outlined,
-              keyboardType: TextInputType.phone,
-              validator: (v) {
-                if (v == null || v.trim().isEmpty) {
-                  return 'Phone number is required';
-                }
-                if (v.trim().length < 10) {
-                  return 'Enter a valid 10-digit phone number';
-                }
-                return null;
-              },
-            ),
+            _field(controller: _signPhoneCtrl, label: 'Phone Number',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Phone number is required';
+                  if (v.trim().length < 10) return 'Enter a valid 10-digit phone number';
+                  return null;
+                }),
             const SizedBox(height: 16),
-            _field(
-              controller: _signEmailCtrl,
-              label: 'Email Address',
-              icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress,
-              validator: (v) {
-                if (v == null || v.trim().isEmpty) return 'Email is required';
-                if (!v.contains('@')) return 'Enter a valid email';
-                return null;
-              },
-            ),
+            _field(controller: _signEmailCtrl, label: 'Email Address',
+                icon: Icons.email_outlined,
+                keyboardType: TextInputType.emailAddress,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Email is required';
+                  if (!v.contains('@')) return 'Enter a valid email';
+                  return null;
+                }),
             const SizedBox(height: 16),
-            _field(
-              controller: _signPassCtrl,
-              label: 'Password',
-              icon: Icons.lock_outline,
-              obscure: _signObscure,
-              suffixIcon: _eyeIcon(
-                obscure: _signObscure,
-                onTap: () => setState(() => _signObscure = !_signObscure),
-              ),
-              validator: (v) {
-                if (v == null || v.isEmpty) return 'Password is required';
-                if (v.length < 6) {
-                  return 'Password must be at least 6 characters';
-                }
-                return null;
-              },
-            ),
+            _field(controller: _signPassCtrl, label: 'Password',
+                icon: Icons.lock_outline, obscure: _signObscure,
+                suffixIcon: _eyeIcon(
+                    obscure: _signObscure,
+                    onTap: () => setState(() => _signObscure = !_signObscure)),
+                validator: (v) {
+                  if (v == null || v.isEmpty) return 'Password is required';
+                  if (v.length < 6) return 'Password must be at least 6 characters';
+                  return null;
+                }),
             const SizedBox(height: 24),
             _primaryButton('CREATE ACCOUNT', _doSignup),
             if (_isLoading) ...[
               const SizedBox(height: 12),
-              const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              const Center(child: CircularProgressIndicator(strokeWidth: 2)),
             ],
           ],
         ),
       ),
     );
   }
-
-  // ── Shared Widgets ─────────────────────────────────────────────────────────
 
   Widget _card({required Widget child}) {
     return Container(
@@ -384,10 +315,8 @@ class _AuthPageState extends State<AuthPage>
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF1A8FD1).withOpacity(0.10),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
+              color: const Color(0xFF1A8FD1).withOpacity(0.10),
+              blurRadius: 28, offset: const Offset(0, 10)),
         ],
       ),
       child: child,
@@ -397,24 +326,15 @@ class _AuthPageState extends State<AuthPage>
   Widget _sectionLabel(String text) {
     return Row(
       children: [
-        Container(
-          width: 4,
-          height: 18,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A8FD1),
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
+        Container(width: 4, height: 18,
+            decoration: BoxDecoration(
+                color: const Color(0xFF1A8FD1),
+                borderRadius: BorderRadius.circular(2))),
         const SizedBox(width: 10),
-        Text(
-          text,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF0D3B66),
-            letterSpacing: 2,
-          ),
-        ),
+        Text(text,
+            style: const TextStyle(
+                fontSize: 13, fontWeight: FontWeight.bold,
+                color: Color(0xFF0D3B66), letterSpacing: 2)),
       ],
     );
   }
@@ -444,25 +364,20 @@ class _AuthPageState extends State<AuthPage>
         fillColor: const Color(0xFFF0F6FC),
         errorStyle: const TextStyle(color: Color(0xFFD63031), fontSize: 12),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF1A8FD1), width: 1.5),
-        ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF1A8FD1), width: 1.5)),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.2),
-        ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.2)),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.5),
-        ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.5)),
         contentPadding:
             const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
       ),
@@ -473,8 +388,7 @@ class _AuthPageState extends State<AuthPage>
     return IconButton(
       icon: Icon(
         obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-        color: const Color(0xFF5E7A99),
-        size: 20,
+        color: const Color(0xFF5E7A99), size: 20,
       ),
       onPressed: onTap,
     );
@@ -491,14 +405,9 @@ class _AuthPageState extends State<AuthPage>
         elevation: 4,
         shadowColor: const Color(0xFF1A8FD1).withOpacity(0.4),
       ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.4,
-        ),
-      ),
+      child: Text(label,
+          style: const TextStyle(
+              fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.4)),
     );
   }
 
@@ -515,10 +424,8 @@ class _AuthPageState extends State<AuthPage>
           child: Text(
             _isLogin ? 'Sign Up' : 'Login',
             style: const TextStyle(
-              color: Color(0xFF1A8FD1),
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-            ),
+                color: Color(0xFF1A8FD1),
+                fontSize: 14, fontWeight: FontWeight.bold),
           ),
         ),
       ],
@@ -527,19 +434,14 @@ class _AuthPageState extends State<AuthPage>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Fallback stethoscope icon (CustomPaint — no internet needed)
+// Fallback stethoscope icon
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _StethoscopeIcon extends StatelessWidget {
   const _StethoscopeIcon();
-
   @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: const Size(70, 70),
-      painter: _StethoscopePainter(),
-    );
-  }
+  Widget build(BuildContext context) =>
+      CustomPaint(size: const Size(70, 70), painter: _StethoscopePainter());
 }
 
 class _StethoscopePainter extends CustomPainter {
@@ -550,38 +452,26 @@ class _StethoscopePainter extends CustomPainter {
       ..strokeWidth = 5
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
-
-    final double cx = size.width / 2;
-    final double cy = size.height / 2;
-
-    // Chest piece (circle at bottom)
+    final cx = size.width / 2;
+    final cy = size.height / 2;
     canvas.drawCircle(Offset(cx, cy + 18), 10, paint);
-
-    // Tube going up from chest piece
-    final tubePath = Path();
-    tubePath.moveTo(cx, cy + 8);
-    tubePath.cubicTo(cx, cy - 5, cx + 20, cy - 5, cx + 20, cy - 18);
-    tubePath.cubicTo(cx + 20, cy - 30, cx + 10, cy - 34, cx, cy - 32);
-    tubePath.cubicTo(cx - 10, cy - 30, cx - 20, cy - 26, cx - 20, cy - 18);
-    tubePath.cubicTo(cx - 20, cy - 5, cx, cy - 5, cx, cy + 8);
-    canvas.drawPath(tubePath, paint);
-
-    // Left ear tip
-    canvas.drawCircle(
-        Offset(cx - 20, cy - 18), 3, paint..style = PaintingStyle.fill);
-    // Right ear tip
+    final path = Path();
+    path.moveTo(cx, cy + 8);
+    path.cubicTo(cx, cy - 5, cx + 20, cy - 5, cx + 20, cy - 18);
+    path.cubicTo(cx + 20, cy - 30, cx + 10, cy - 34, cx, cy - 32);
+    path.cubicTo(cx - 10, cy - 30, cx - 20, cy - 26, cx - 20, cy - 18);
+    path.cubicTo(cx - 20, cy - 5, cx, cy - 5, cx, cy + 8);
+    canvas.drawPath(path, paint);
+    canvas.drawCircle(Offset(cx - 20, cy - 18), 3, paint..style = PaintingStyle.fill);
     canvas.drawCircle(Offset(cx + 20, cy - 18), 3, paint);
-
-    // Reset to stroke for remaining
     paint.style = PaintingStyle.stroke;
   }
-
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant CustomPainter _) => false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Dashboard Page
+// Dashboard
 // ─────────────────────────────────────────────────────────────────────────────
 
 class DashboardPage extends StatefulWidget {
@@ -592,7 +482,7 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  int _readingCount = 0;
+  int  _readingCount = 0;
   bool _loadingCount = true;
 
   @override
@@ -603,26 +493,20 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<void> _loadStats() async {
     final count = await ApiService.getReadingCount();
-    if (mounted) {
-      setState(() {
-        _readingCount = count;
-        _loadingCount = false;
-      });
-    }
+    if (mounted) setState(() { _readingCount = count; _loadingCount = false; });
   }
 
   Future<void> _logout() async {
     await ApiService.logout();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const AuthPage()),
-    );
+        MaterialPageRoute(builder: (_) => const AuthPage()));
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = ApiService.currentUser;
-    final name = user?['name'] as String? ?? 'User';
+    final user  = ApiService.currentUser;
+    final name  = user?['name']  as String? ?? 'User';
     final email = user?['email'] as String? ?? '';
 
     return Scaffold(
@@ -658,22 +542,19 @@ class _DashboardPageState extends State<DashboardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── Profile card ───────────────────────────────────────────────
+              // ── Profile card ───────────────────────────────────────────
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
                     colors: [Color(0xFF1A8FD1), Color(0xFF0D5C8E)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+                    begin: Alignment.topLeft, end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(18),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF1A8FD1).withOpacity(0.35),
-                      blurRadius: 18,
-                      offset: const Offset(0, 8),
-                    ),
+                        color: const Color(0xFF1A8FD1).withOpacity(0.35),
+                        blurRadius: 18, offset: const Offset(0, 8)),
                   ],
                 ),
                 child: Row(
@@ -717,26 +598,22 @@ class _DashboardPageState extends State<DashboardPage> {
 
               const SizedBox(height: 20),
 
-              // ── Stats card ─────────────────────────────────────────────────
+              // ── Stats card ─────────────────────────────────────────────
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF1A8FD1).withOpacity(0.08),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
+                        color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                        blurRadius: 12, offset: const Offset(0, 4)),
                   ],
                 ),
                 child: Row(
                   children: [
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: 48, height: 48,
                       decoration: BoxDecoration(
                         color: const Color(0xFF1A8FD1).withOpacity(0.12),
                         borderRadius: BorderRadius.circular(12),
@@ -749,15 +626,12 @@ class _DashboardPageState extends State<DashboardPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Total Readings Stored',
-                            style: TextStyle(
-                                color: Color(0xFF5E7A99), fontSize: 13)),
+                            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 13)),
                         const SizedBox(height: 2),
                         _loadingCount
                             ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
+                                width: 20, height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2))
                             : Text(
                                 '$_readingCount',
                                 style: const TextStyle(
@@ -783,7 +657,7 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
               const SizedBox(height: 12),
 
-              // ── Scan & Connect button ──────────────────────────────────────
+              // ── Scan & Connect ─────────────────────────────────────────
               _DashboardActionCard(
                 icon: Icons.bluetooth_searching_rounded,
                 color: const Color(0xFF1A8FD1),
@@ -791,14 +665,27 @@ class _DashboardPageState extends State<DashboardPage> {
                 subtitle: 'Discover nearby BLE medical devices',
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute(
-                      builder: (_) => const BluetoothPermissionPage()),
+                  MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
                 ).then((_) => _loadStats()),
               ),
 
               const SizedBox(height: 14),
 
-              // ── View History button ────────────────────────────────────────
+              // ── Recorded Sessions ──────────────────────────────────────   ← NEW
+              _DashboardActionCard(
+                icon: Icons.folder_special_rounded,
+                color: const Color(0xFFD63031),
+                title: 'Recorded Sessions',
+                subtitle: 'View sessions recorded from START to STOP',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SessionsScreen()),
+                ).then((_) => _loadStats()),
+              ),
+
+              const SizedBox(height: 14),
+
+              // ── View History ───────────────────────────────────────────
               _DashboardActionCard(
                 icon: Icons.history_rounded,
                 color: const Color(0xFF0D9E8A),
@@ -814,7 +701,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
               Center(
                 child: Text(
-                  'MediCare v1.0  •  Team 18',
+                  'MediCare v1.1  •  Team 18',
                   style: TextStyle(color: Colors.grey[400], fontSize: 11),
                 ),
               ),
@@ -825,10 +712,6 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Dashboard action card helper
-// ─────────────────────────────────────────────────────────────────────────────
 
 class _DashboardActionCard extends StatelessWidget {
   final IconData icon;
@@ -860,8 +743,7 @@ class _DashboardActionCard extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 52,
-                height: 52,
+                width: 52, height: 52,
                 decoration: BoxDecoration(
                   color: color.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(13),
@@ -880,8 +762,8 @@ class _DashboardActionCard extends StatelessWidget {
                             color: Color(0xFF0D3B66))),
                     const SizedBox(height: 2),
                     Text(subtitle,
-                        style:
-                            TextStyle(fontSize: 13, color: Colors.grey[500])),
+                        style: TextStyle(
+                            fontSize: 13, color: Colors.grey[500])),
                   ],
                 ),
               ),
@@ -894,7 +776,6 @@ class _DashboardActionCard extends StatelessWidget {
   }
 }
 
-// Legacy alias kept so BluetoothPermissionPage can still navigate here if needed
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
   @override

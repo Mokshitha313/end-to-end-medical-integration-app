@@ -183,6 +183,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   // Which param is selected in chart tab
   String? _chartKey;
 
+  // ── Session recording ────────────────────────────────────────────────────
+  String? _sessionId;          // null = not recording
+  bool _isRecording = false;
+  DateTime? _sessionStart;
+  Timer? _recordingTimer;      // ticks every second to update elapsed display
+
   @override
   void initState() {
     super.initState();
@@ -208,6 +214,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   @override
   void dispose() {
+    // Auto-stop session if user closes screen while recording
+    if (_isRecording && _sessionId != null) {
+      ApiService.stopSession(_sessionId!);
+    }
+    _recordingTimer?.cancel();
     _tabCtrl.dispose();
     _pulseCtrl.dispose();
     _rxSub?.cancel();
@@ -386,6 +397,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         value:         value,
         unit:          def?.unit,
         connectionMode: 'BLE',
+        sessionId:     _sessionId,   // ← link to session if recording
       );
     }
   }
@@ -423,6 +435,84 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       }
     } catch (e) {
       debugPrint('Send error: $e');
+    }
+  }
+
+  // ── Session recording controls ────────────────────────────────────────────
+
+  Future<void> _startRecording() async {
+    // 1. Tell ESP32 to start streaming
+    await _sendCommand('START');
+
+    // 2. Create backend session
+    final sid = await ApiService.startSession(
+      deviceId:   widget.device.id,
+      deviceName: widget.device.name,
+    );
+
+    setState(() {
+      _sessionId     = sid;
+      _isRecording   = true;
+      _sessionStart  = DateTime.now();
+      _lastSaved.clear(); // reset throttle so first reading saves immediately
+    });
+
+    // Tick every second to update elapsed time in the button
+    _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _isRecording) setState(() {});
+    });
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Row(
+        children: [
+          Icon(Icons.fiber_manual_record, color: Colors.white, size: 14),
+          SizedBox(width: 8),
+          Text('Recording started', style: TextStyle(fontWeight: FontWeight.w600)),
+        ],
+      ),
+      backgroundColor: const Color(0xFFD63031),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      duration: const Duration(seconds: 2),
+    ));
+  }
+
+  Future<void> _stopRecording() async {
+    if (!_isRecording) return;
+
+    // 1. Tell ESP32 to stop
+    await _sendCommand('STOP');
+
+    // 2. Close backend session
+    final sid = _sessionId;
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    setState(() {
+      _isRecording = false;
+      _sessionId   = null;
+      _sessionStart = null;
+    });
+
+    if (sid != null) {
+      final result = await ApiService.stopSession(sid);
+      if (!mounted) return;
+      final count    = result?['reading_count'] ?? 0;
+      final duration = result?['duration_seconds'] ?? 0;
+      final mins  = (duration ~/ 60).toString().padLeft(2, '0');
+      final secs  = (duration  % 60).toString().padLeft(2, '0');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          'Session saved — $count readings, $mins:$secs',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: const Color(0xFF0D9E8A),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        duration: const Duration(seconds: 3),
+      ));
     }
   }
 
@@ -490,6 +580,26 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           ),
         ],
       ),
+      actions: [
+        if (_isRecording)
+          Container(
+            margin: const EdgeInsets.only(right: 12, top: 12, bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFD63031).withOpacity(0.85),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.fiber_manual_record, color: Colors.white, size: 10),
+                SizedBox(width: 4),
+                Text('REC', style: TextStyle(
+                    color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+      ],
       bottom: TabBar(
         controller: _tabCtrl,
         indicatorColor: Colors.white,
@@ -593,11 +703,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
-              onPressed: () => _sendCommand('START'),
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('Send START'),
+              onPressed: _startRecording,
+              icon: const Icon(Icons.fiber_manual_record),
+              label: const Text('START RECORDING'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1A8FD1),
+                backgroundColor: const Color(0xFFD63031),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12)),
@@ -791,14 +901,77 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   Widget _buildCommandRow() {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: _cmdButton('START',  Icons.play_arrow_rounded, const Color(0xFF0D9E8A))),
-        const SizedBox(width: 10),
-        Expanded(child: _cmdButton('STOP',   Icons.stop_rounded,       const Color(0xFFD63031))),
-        const SizedBox(width: 10),
-        Expanded(child: _cmdButton('STATUS', Icons.info_outline_rounded, const Color(0xFF1A8FD1))),
+        // ── Big record / stop button ──────────────────────────────────────
+        _isRecording
+            ? _buildStopButton()
+            : _buildStartButton(),
+        const SizedBox(height: 10),
+        // ── Small utility commands ────────────────────────────────────────
+        Row(
+          children: [
+            Expanded(child: _cmdButton('STATUS', Icons.info_outline_rounded, const Color(0xFF1A8FD1))),
+          ],
+        ),
       ],
+    );
+  }
+
+  Widget _buildStartButton() {
+    return ElevatedButton.icon(
+      onPressed: (_isConnected && _isReady) ? _startRecording : null,
+      icon: const Icon(Icons.fiber_manual_record, size: 18),
+      label: const Text('START RECORDING',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1)),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFFD63031),
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: Colors.grey.withOpacity(0.3),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        elevation: 3,
+      ),
+    );
+  }
+
+  Widget _buildStopButton() {
+    // Show elapsed time while recording
+    final elapsed = _sessionStart != null
+        ? DateTime.now().difference(_sessionStart!)
+        : Duration.zero;
+    final mins = elapsed.inMinutes.toString().padLeft(2, '0');
+    final secs = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+
+    return ElevatedButton.icon(
+      onPressed: _stopRecording,
+      icon: const Icon(Icons.stop_rounded, size: 20),
+      label: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Text('STOP RECORDING',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1)),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.25),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('$mins:$secs',
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+          ),
+        ],
+      ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFF0D3B66),
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        elevation: 3,
+      ),
     );
   }
 

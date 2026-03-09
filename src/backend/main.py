@@ -1,9 +1,8 @@
 """
-MediCare Backend — FastAPI Application
-Team 18 | Anjani Innovations Network Private Limited
+MediCare Backend — FastAPI Application  (updated)
+Added sessions router.
 
-Run from the src/backend/ directory:
-    uvicorn main:app --reload --host 0.0.0.0 --port 8000
+Replace: src/backend/main.py
 """
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -22,11 +21,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="MediCare API",
     description="Backend for End-to-End Medical Device Integration Platform — Team 18",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
-# Allow all origins (suitable for development; restrict in production)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -35,20 +33,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Routers (imported after app to avoid circular imports) ────────────────────
-from routers.auth import router as auth_router
-from routers.devices import router as devices_router
+# ── Routers ───────────────────────────────────────────────────────────────────
+from routers.auth     import router as auth_router
+from routers.devices  import router as devices_router
 from routers.readings import router as readings_router
+from routers.sessions import router as sessions_router   # ← NEW
 
 app.include_router(auth_router)
 app.include_router(devices_router)
 app.include_router(readings_router)
+app.include_router(sessions_router)                      # ← NEW
 
 
-# ── Health check ──────────────────────────────────────────────────────────────
 @app.get("/", tags=["health"])
 async def root():
-    return {"message": "MediCare API v1.0 — Running ✅", "status": "healthy"}
+    return {"message": "MediCare API v1.1 — Running ✅", "status": "healthy"}
 
 
 @app.get("/health", tags=["health"])
