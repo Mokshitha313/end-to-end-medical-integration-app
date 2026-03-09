@@ -15,7 +15,6 @@ const _uartRxCharUuid  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Known medical / sensor parameter definitions
-// Add new sensors here — everything else updates automatically.
 // ─────────────────────────────────────────────────────────────────────────────
 class _ParamDef {
   final String label;
@@ -40,7 +39,6 @@ class _ParamDef {
 }
 
 const _params = <String, _ParamDef>{
-  // ── DHT11 ──
   'TEMP': _ParamDef(
     label: 'Temperature',
     unit: '°C',
@@ -48,7 +46,7 @@ const _params = <String, _ParamDef>{
     color: Color(0xFFE8A020),
     normalMin: 36.0,
     normalMax: 37.5,
-    warnMin: 10.0,   // widened for ambient/room temp testing
+    warnMin: 10.0,
     warnMax: 45.0,
   ),
   'HUM': _ParamDef(
@@ -61,7 +59,6 @@ const _params = <String, _ParamDef>{
     warnMin: 10.0,
     warnMax: 90.0,
   ),
-  // ── Medical sensors (future use) ──
   'HR': _ParamDef(
     label: 'Heart Rate',
     unit: 'BPM',
@@ -163,14 +160,15 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   // Latest reading per key
   final Map<String, _Reading> _latest = {};
-  // History for in-screen chart: key → list of (time, value)
+  // History for in-screen chart
   final Map<String, List<_Reading>> _history = {};
-  static const int _maxHistory = 50; // keep last 50 points per param
+  static const int _maxHistory = 50;
 
   // Raw log
   final List<String> _rawLog = [];
 
-  // Backend save throttle
+  // ── RECORDING: only store readings when actively recording ──
+  // _lastSaved throttle is reset on every new session start
   final Map<String, DateTime> _lastSaved = {};
 
   // Tab: 0 = cards, 1 = chart, 2 = raw log
@@ -184,10 +182,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   String? _chartKey;
 
   // ── Session recording ────────────────────────────────────────────────────
-  String? _sessionId;          // null = not recording
+  String? _sessionId;
   bool _isRecording = false;
   DateTime? _sessionStart;
-  Timer? _recordingTimer;      // ticks every second to update elapsed display
+  Timer? _recordingTimer;
 
   @override
   void initState() {
@@ -254,14 +252,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         orElse: () => services.first,
       );
 
-      // First pass: match by exact UUID
       for (final c in uartSvc.characteristics) {
         final uuid = c.characteristicUuid.toString().toLowerCase();
-        if (uuid == _uartTxCharUuid) _txChar = c;  // 6e400002: App writes here
-        if (uuid == _uartRxCharUuid) _rxChar = c;  // 6e400003: ESP32 notifies here
+        if (uuid == _uartTxCharUuid) _txChar = c;
+        if (uuid == _uartRxCharUuid) _rxChar = c;
       }
 
-      // Second pass: fallback by properties if UUIDs didn't match
       if (_txChar == null || _rxChar == null) {
         for (final c in uartSvc.characteristics) {
           if (_txChar == null &&
@@ -274,18 +270,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         }
       }
 
-      debugPrint('TX char (write): \${_txChar?.characteristicUuid}');
-      debugPrint('RX char (notify): \${_rxChar?.characteristicUuid}');
-
       if (_rxChar != null) {
-        // Subscribe BEFORE setNotifyValue — iOS requires listener first
         _rxSub = _rxChar!.onValueReceived.listen(_onData);
-        // Small delay for iOS BLE stack to settle
         await Future.delayed(const Duration(milliseconds: 300));
         await _rxChar!.setNotifyValue(true);
-        debugPrint('Notifications enabled on RX char');
-      } else {
-        debugPrint('ERROR: RX characteristic not found!');
       }
 
       if (!mounted) return;
@@ -295,7 +283,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _initMsg = 'BLE setup error: \$e');
+      setState(() => _initMsg = 'BLE setup error: $e');
     }
   }
 
@@ -327,7 +315,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       _rawLog.add(line);
     });
 
-    // Skip status/error lines — show in raw log but don't plot
+    // Skip status/error lines
     if (line.startsWith('STATUS:') || line.startsWith('ERROR:') ||
         line.startsWith('CMD_UNKNOWN:')) {
       return;
@@ -359,7 +347,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       }
     }
 
-    // Fallback: whole line is a bare number → RAW
+    // Fallback: bare number → RAW
     if (!anyParsed) {
       final val = double.tryParse(line);
       if (val != null) _updateParam('RAW', val, line);
@@ -367,7 +355,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   void _updateParam(String key, double value, String rawLine) {
-    final now  = DateTime.now();
+    final now     = DateTime.now();
     final reading = _Reading(key: key, value: value, time: now);
 
     if (mounted) {
@@ -375,10 +363,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         _latest[key] = reading;
         _history.putIfAbsent(key, () => []).add(reading);
         if (_history[key]!.length > _maxHistory) _history[key]!.removeAt(0);
-        // Auto-select first param for chart
         _chartKey ??= key;
       });
     }
+
+    // ── CRITICAL FIX: Only save to backend when actively recording ──
+    if (!_isRecording || _sessionId == null) return;
 
     // Abnormal alert
     final def = _params[key];
@@ -386,18 +376,18 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       _showAlert(key, value, def);
     }
 
-    // Save to backend (throttle: once per 5 s per param)
+    // Throttle: at most once per 5 s per param within the session
     final last = _lastSaved[key];
     if (last == null || now.difference(last).inSeconds >= 5) {
       _lastSaved[key] = now;
       ApiService.storeReading(
-        deviceId:      widget.device.id,
-        rawValue:      rawLine,
-        readingType:   key,
-        value:         value,
-        unit:          def?.unit,
+        deviceId:       widget.device.id,
+        rawValue:       rawLine,
+        readingType:    key,
+        value:          value,
+        unit:           def?.unit,
         connectionMode: 'BLE',
-        sessionId:     _sessionId,   // ← link to session if recording
+        sessionId:      _sessionId, // always non-null here
       );
     }
   }
@@ -441,23 +431,36 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   // ── Session recording controls ────────────────────────────────────────────
 
   Future<void> _startRecording() async {
-    // 1. Tell ESP32 to start streaming
+    // Tell ESP32 to start streaming
     await _sendCommand('START');
 
-    // 2. Create backend session
+    // Create backend session
     final sid = await ApiService.startSession(
       deviceId:   widget.device.id,
       deviceName: widget.device.name,
     );
 
+    if (!mounted) return;
+
+    if (sid == null) {
+      // Session creation failed — show error but don't block the user
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Could not start session on server. Check connection.'),
+        backgroundColor: Color(0xFFD63031),
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.all(16),
+      ));
+      return;
+    }
+
     setState(() {
-      _sessionId     = sid;
-      _isRecording   = true;
-      _sessionStart  = DateTime.now();
-      _lastSaved.clear(); // reset throttle so first reading saves immediately
+      _sessionId    = sid;
+      _isRecording  = true;
+      _sessionStart = DateTime.now();
+      // Reset throttle so first reading after START is saved immediately
+      _lastSaved.clear();
     });
 
-    // Tick every second to update elapsed time in the button
     _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _isRecording) setState(() {});
     });
@@ -482,16 +485,16 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   Future<void> _stopRecording() async {
     if (!_isRecording) return;
 
-    // 1. Tell ESP32 to stop
+    // Tell ESP32 to stop
     await _sendCommand('STOP');
 
-    // 2. Close backend session
     final sid = _sessionId;
     _recordingTimer?.cancel();
     _recordingTimer = null;
+
     setState(() {
-      _isRecording = false;
-      _sessionId   = null;
+      _isRecording  = false;
+      _sessionId    = null;
       _sessionStart = null;
     });
 
@@ -500,8 +503,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       if (!mounted) return;
       final count    = result?['reading_count'] ?? 0;
       final duration = result?['duration_seconds'] ?? 0;
-      final mins  = (duration ~/ 60).toString().padLeft(2, '0');
-      final secs  = (duration  % 60).toString().padLeft(2, '0');
+      final mins = (duration ~/ 60).toString().padLeft(2, '0');
+      final secs = (duration  % 60).toString().padLeft(2, '0');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
           'Session saved — $count readings, $mins:$secs',
@@ -736,23 +739,29 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           Icons.analytics_rounded,
         ),
         const Spacer(),
-        Container(
-          width: 8, height: 8,
-          decoration: BoxDecoration(
-            color: _isConnected && _isReady
-                ? const Color(0xFF0D9E8A)
-                : Colors.grey,
-            shape: BoxShape.circle,
+        // Recording indicator in summary row
+        if (_isRecording)
+          _statusChip('REC', const Color(0xFFD63031), Icons.fiber_manual_record),
+        if (!_isRecording)
+          Container(
+            width: 8, height: 8,
+            decoration: BoxDecoration(
+              color: _isConnected && _isReady
+                  ? const Color(0xFF0D9E8A)
+                  : Colors.grey,
+              shape: BoxShape.circle,
+            ),
           ),
-        ),
-        const SizedBox(width: 4),
-        Text('Live',
-            style: TextStyle(
-                color: _isConnected && _isReady
-                    ? const Color(0xFF0D9E8A)
-                    : Colors.grey,
-                fontSize: 12,
-                fontWeight: FontWeight.w600)),
+        if (!_isRecording) ...[
+          const SizedBox(width: 4),
+          Text('Live',
+              style: TextStyle(
+                  color: _isConnected && _isReady
+                      ? const Color(0xFF0D9E8A)
+                      : Colors.grey,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600)),
+        ],
       ],
     );
   }
@@ -795,7 +804,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       }
     }
 
-    // Mini sparkline from history
     final hist = _history[r.key] ?? [];
 
     return Container(
@@ -849,7 +857,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                   fontSize: 12,
                   color: Color(0xFF5E7A99),
                   fontWeight: FontWeight.w500)),
-          // Sparkline
           if (hist.length > 2) ...[
             const SizedBox(height: 6),
             SizedBox(
@@ -904,12 +911,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // ── Big record / stop button ──────────────────────────────────────
         _isRecording
             ? _buildStopButton()
             : _buildStartButton(),
         const SizedBox(height: 10),
-        // ── Small utility commands ────────────────────────────────────────
         Row(
           children: [
             Expanded(child: _cmdButton('STATUS', Icons.info_outline_rounded, const Color(0xFF1A8FD1))),
@@ -937,7 +942,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   Widget _buildStopButton() {
-    // Show elapsed time while recording
     final elapsed = _sessionStart != null
         ? DateTime.now().difference(_sessionStart!)
         : Duration.zero;
@@ -1026,7 +1030,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       padding: const EdgeInsets.all(16),
       child: Column(
         children: [
-          // Param selector chips
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -1038,8 +1041,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                   onTap: () => setState(() => _chartKey = k),
                   child: Container(
                     margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 7),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                     decoration: BoxDecoration(
                       color: selected ? c : Colors.white,
                       borderRadius: BorderRadius.circular(20),
@@ -1050,16 +1052,13 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                         style: TextStyle(
                             fontSize: 12,
                             color: selected ? Colors.white : const Color(0xFF5E7A99),
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.normal)),
+                            fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
                   ),
                 );
               }).toList(),
             ),
           ),
           const SizedBox(height: 12),
-          // Latest value display
           Row(
             children: [
               Text(
@@ -1081,7 +1080,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             ],
           ),
           const SizedBox(height: 8),
-          // Normal range indicator
           if (def != null)
             Row(
               children: [
@@ -1090,13 +1088,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                 const SizedBox(width: 4),
                 Text(
                   'Normal: ${def.normalMin}–${def.normalMax} $unit',
-                  style: const TextStyle(
-                      fontSize: 12, color: Color(0xFF5E7A99)),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF5E7A99)),
                 ),
               ],
             ),
           const SizedBox(height: 16),
-          // Main chart
           Expanded(
             child: LineChart(
               LineChartData(
@@ -1121,13 +1117,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
-                      interval: (hist.length / 5)
-                          .ceilToDouble()
-                          .clamp(1, 9999),
+                      interval: (hist.length / 5).ceilToDouble().clamp(1, 9999),
                       getTitlesWidget: (v, _) => Text(
                         '${v.toInt() + 1}',
-                        style: const TextStyle(
-                            fontSize: 10, color: Color(0xFF5E7A99)),
+                        style: const TextStyle(fontSize: 10, color: Color(0xFF5E7A99)),
                       ),
                     ),
                   ),
@@ -1140,7 +1133,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                         color: Colors.grey.withOpacity(0.2), width: 1)),
                 minY: minY - pad,
                 maxY: maxY + pad,
-                // Normal range horizontal band
                 extraLinesData: def == null
                     ? null
                     : ExtraLinesData(horizontalLines: [
@@ -1152,8 +1144,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                           label: HorizontalLineLabel(
                             show: true,
                             alignment: Alignment.topRight,
-                            style: const TextStyle(
-                                fontSize: 9, color: Color(0xFF0D9E8A)),
+                            style: const TextStyle(fontSize: 9, color: Color(0xFF0D9E8A)),
                             labelResolver: (l) => 'min',
                           ),
                         ),
@@ -1165,8 +1156,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                           label: HorizontalLineLabel(
                             show: true,
                             alignment: Alignment.topRight,
-                            style: const TextStyle(
-                                fontSize: 9, color: Color(0xFF0D9E8A)),
+                            style: const TextStyle(fontSize: 9, color: Color(0xFF0D9E8A)),
                             labelResolver: (l) => 'max',
                           ),
                         ),
@@ -1186,8 +1176,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                           strokeColor: Colors.white),
                     ),
                     belowBarData: BarAreaData(
-                        show: true,
-                        color: color.withOpacity(0.08)),
+                        show: true, color: color.withOpacity(0.08)),
                   ),
                 ],
               ),

@@ -76,7 +76,7 @@ class ApiService {
       case 404: return 'Account not found. Please sign up first.';
       case 409: return 'An account with this email already exists.';
       case 500: return 'Server error. Please try again later.';
-      default:  return '$fallback. Please try again.';
+      default:  return '$fallback (HTTP ${res.statusCode}). Please try again.';
     }
   }
 
@@ -217,7 +217,7 @@ class ApiService {
     double? value,
     String? unit,
     String connectionMode = 'BLE',
-    String? sessionId,          // ← NEW
+    String? sessionId,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -229,7 +229,7 @@ class ApiService {
       if (readingType != null) body['reading_type'] = readingType;
       if (value       != null) body['value']        = value;
       if (unit        != null) body['unit']         = unit;
-      if (sessionId   != null) body['session_id']   = sessionId;  // ← NEW
+      if (sessionId   != null) body['session_id']   = sessionId;
 
       final res = await http
           .post(
@@ -285,26 +285,51 @@ class ApiService {
   // ── Sessions ──────────────────────────────────────────────────────────────
 
   /// Start a new recording session. Returns the session_id string.
+  /// The backend /api/sessions/start expects device_id and device_name
+  /// as QUERY PARAMETERS (FastAPI Query params, not a body model).
   static Future<String?> startSession({
     required String deviceId,
     required String deviceName,
   }) async {
-    if (_token == null) return null;
+    if (_token == null) {
+      return null;
+    }
     try {
+      // Build URL with query params — matches FastAPI signature:
+      // async def start_session(device_id: str, device_name: str = ...)
       final uri = Uri.parse('$kApiBaseUrl/api/sessions/start').replace(
-        queryParameters: {'device_id': deviceId, 'device_name': deviceName},
+        queryParameters: {
+          'device_id':   deviceId,
+          'device_name': deviceName,
+        },
       );
+
       final res = await http
-          .post(uri, headers: _authHeaders)
-          .timeout(const Duration(seconds: 10));
+          .post(
+            uri,
+            // No body — backend reads from query params only.
+            // Must NOT send Content-Type: application/json with empty body
+            // as some servers reject it. Send auth header only.
+            headers: {
+              'Authorization': 'Bearer $_token',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+
       if (res.statusCode == 201) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         return body['session_id'] as String?;
       }
+
+      // Log the actual server error so it shows in Flutter debug console
+      // ignore: avoid_print
+      print('[ApiService] startSession failed: HTTP ${res.statusCode} — ${res.body}');
+      return null;
     } catch (e) {
-      // ignore — session tracking is best-effort
+      // ignore: avoid_print
+      print('[ApiService] startSession exception: $e');
+      return null;
     }
-    return null;
   }
 
   /// Stop (close) an existing session.
@@ -314,14 +339,19 @@ class ApiService {
       final res = await http
           .post(
             Uri.parse('$kApiBaseUrl/api/sessions/$sessionId/stop'),
-            headers: _authHeaders,
+            headers: {
+              'Authorization': 'Bearer $_token',
+            },
           )
           .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         return jsonDecode(res.body) as Map<String, dynamic>;
       }
+      // ignore: avoid_print
+      print('[ApiService] stopSession failed: HTTP ${res.statusCode} — ${res.body}');
     } catch (e) {
-      // ignore
+      // ignore: avoid_print
+      print('[ApiService] stopSession exception: $e');
     }
     return null;
   }
