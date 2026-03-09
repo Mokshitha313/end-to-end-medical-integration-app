@@ -3,40 +3,22 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Part 5 – Chat Interface (App ↔ ESP32)
-//
-// Uses the Nordic UART Service (NUS) — the standard BLE UART profile for ESP32:
-//   Service  : 6E400001-B5A3-F393-E0A9-E50E24DCCA9E
-//   TX (write): 6E400002-B5A3-F393-E0A9-E50E24DCCA9E  (App → ESP32)
-//   RX (notify): 6E400003-B5A3-F393-E0A9-E50E24DCCA9E (ESP32 → App)
-// ─────────────────────────────────────────────────────────────────────────────
-
 const _uartServiceUuid = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const _uartTxCharUuid = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // write
-const _uartRxCharUuid = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify
+const _uartTxCharUuid  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // App writes here
+const _uartRxCharUuid  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // ESP32 notifies here
 
 class _ChatMessage {
   final String text;
-  final bool fromApp; // true = sent by app, false = received from ESP32
+  final bool fromApp;
   final DateTime time;
-
-  const _ChatMessage({
-    required this.text,
-    required this.fromApp,
-    required this.time,
-  });
+  const _ChatMessage({required this.text, required this.fromApp, required this.time});
 }
 
 class ChatScreen extends StatefulWidget {
   final BluetoothDevice device;
   final String deviceName;
 
-  const ChatScreen({
-    super.key,
-    required this.device,
-    required this.deviceName,
-  });
+  const ChatScreen({super.key, required this.device, required this.deviceName});
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -48,25 +30,22 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final FocusNode _focusNode = FocusNode();
 
-  BluetoothCharacteristic? _txChar; // app writes here  → ESP32
-  BluetoothCharacteristic? _rxChar; // ESP32 notifies  → app reads here
+  BluetoothCharacteristic? _txChar; // App writes here
+  BluetoothCharacteristic? _rxChar; // ESP32 notifies here
   StreamSubscription<List<int>>? _rxSubscription;
   StreamSubscription<BluetoothConnectionState>? _connSubscription;
 
-  bool _isReady = false; // UART characteristics found & subscribed
+  bool _isReady = false;
   bool _isConnected = true;
-  String _initMessage = 'Setting up BLE UART…';
+  String _initMessage = 'Setting up BLE UART\u2026';
 
-  // Buffer: ESP32 may send data in chunks – we reassemble per newline
   final StringBuffer _receiveBuffer = StringBuffer();
 
   @override
   void initState() {
     super.initState();
-
     _connSubscription =
         widget.device.connectionState.listen(_onConnectionStateChanged);
-
     _setupUart();
   }
 
@@ -80,12 +59,10 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  // ─── BLE setup ──────────────────────────────────────────────────────────────
+  // ── BLE setup ───────────────────────────────────────────────────────────────
 
   Future<void> _setupUart() async {
     try {
-      // Services should already be discovered from ConnectDeviceScreen,
-      // but call again if list is empty (safety).
       List<BluetoothService> services = widget.device.servicesList;
       if (services.isEmpty) {
         services = await widget.device.discoverServices();
@@ -99,59 +76,59 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
 
+      // Fallback: any service with write + notify
       if (uartService == null) {
-        // Try any service that has write + notify characteristics as fallback
         for (final svc in services) {
           bool hasWrite = false, hasNotify = false;
           for (final c in svc.characteristics) {
-            if (c.properties.write || c.properties.writeWithoutResponse) {
-              hasWrite = true;
-            }
+            if (c.properties.write || c.properties.writeWithoutResponse) hasWrite = true;
             if (c.properties.notify || c.properties.indicate) hasNotify = true;
           }
-          if (hasWrite && hasNotify) {
-            uartService = svc;
-            break;
-          }
+          if (hasWrite && hasNotify) { uartService = svc; break; }
         }
       }
 
       if (uartService == null) {
         if (!mounted) return;
-        setState(() {
-          _initMessage =
-              'No compatible UART service found.\nMake sure the ESP32 is running NUS firmware.';
-        });
+        setState(() => _initMessage =
+            'No compatible UART service found.\nMake sure ESP32 is running NUS firmware.');
         return;
       }
 
-      // Locate TX and RX characteristics
+      // First pass: exact UUID match
       for (final c in uartService.characteristics) {
         final uuid = c.characteristicUuid.toString().toLowerCase();
-        if (uuid == _uartTxCharUuid ||
-            c.properties.write ||
-            c.properties.writeWithoutResponse) {
-          _txChar ??= c;
-        }
-        if (uuid == _uartRxCharUuid ||
-            c.properties.notify ||
-            c.properties.indicate) {
-          _rxChar ??= c;
+        if (uuid == _uartTxCharUuid) _txChar = c;  // 6e400002: App writes
+        if (uuid == _uartRxCharUuid) _rxChar = c;  // 6e400003: ESP32 notifies
+      }
+
+      // Second pass: fallback by properties
+      if (_txChar == null || _rxChar == null) {
+        for (final c in uartService.characteristics) {
+          if (_txChar == null &&
+              (c.properties.write || c.properties.writeWithoutResponse)) {
+            _txChar = c;
+          } else if (_rxChar == null &&
+              (c.properties.notify || c.properties.indicate)) {
+            _rxChar = c;
+          }
         }
       }
 
-      // Subscribe to notifications from ESP32
+      debugPrint('Chat TX (write): ${_txChar?.characteristicUuid}');
+      debugPrint('Chat RX (notify): ${_rxChar?.characteristicUuid}');
+
       if (_rxChar != null) {
-        //await _rxChar!.setNotifyValue(true);
+        // Subscribe BEFORE setNotifyValue — required on iOS
         _rxSubscription = _rxChar!.onValueReceived.listen(_onDataReceived);
+        await Future.delayed(const Duration(milliseconds: 300));
         await _rxChar!.setNotifyValue(true);
       }
 
       if (!mounted) return;
       setState(() {
         _isReady = _txChar != null;
-        _initMessage =
-            _txChar == null ? 'Write characteristic not found on ESP32.' : '';
+        _initMessage = _txChar == null ? 'Write characteristic not found on ESP32.' : '';
       });
 
       if (_isReady) {
@@ -159,47 +136,36 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _initMessage = 'BLE setup error: $e';
-      });
+      setState(() => _initMessage = 'BLE setup error: $e');
     }
   }
 
   void _onConnectionStateChanged(BluetoothConnectionState state) {
     if (!mounted) return;
-    setState(() {
-      _isConnected = state == BluetoothConnectionState.connected;
-    });
+    setState(() => _isConnected = state == BluetoothConnectionState.connected);
     if (!_isConnected) {
       _addSystemMessage('⚠️ Disconnected from ${widget.deviceName}');
     }
   }
 
   void _onDataReceived(List<int> data) {
-    
-    debugPrint('📱 Raw data received: $data'); // ← add this
+    debugPrint('Chat raw data: $data');
     if (data.isEmpty) return;
     final chunk = utf8.decode(data, allowMalformed: true);
     _receiveBuffer.write(chunk);
 
-    // Flush complete lines; hold the last incomplete fragment
     final full = _receiveBuffer.toString();
     final lines = full.split('\n');
     _receiveBuffer.clear();
 
     for (int i = 0; i < lines.length - 1; i++) {
       final line = lines[i].trim();
-      if (line.isNotEmpty) {
-        _addMessage(line, fromApp: false);
-      }
+      if (line.isNotEmpty) _addMessage(line, fromApp: false);
     }
-    // Keep the last (possibly incomplete) fragment
-    if (lines.last.isNotEmpty) {
-      _receiveBuffer.write(lines.last);
-    }
+    if (lines.last.isNotEmpty) _receiveBuffer.write(lines.last);
   }
 
-  // ─── Messaging ───────────────────────────────────────────────────────────────
+  // ── Messaging ───────────────────────────────────────────────────────────────
 
   Future<void> _sendMessage() async {
     final text = _inputCtrl.text.trim();
@@ -209,13 +175,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _inputCtrl.clear();
 
     try {
-      // Append newline so ESP32 knows message is complete
       final bytes = utf8.encode('$text\n');
-
       if (_txChar!.properties.writeWithoutResponse) {
         await _txChar!.write(bytes, withoutResponse: true);
       } else {
-        // BLE MTU is typically 20 bytes; chunk large messages
         const mtu = 20;
         for (int i = 0; i < bytes.length; i += mtu) {
           final end = (i + mtu < bytes.length) ? i + mtu : bytes.length;
@@ -230,26 +193,12 @@ class _ChatScreenState extends State<ChatScreen> {
   void _addMessage(String text, {required bool fromApp}) {
     if (!mounted) return;
     setState(() {
-      _messages.add(_ChatMessage(
-        text: text,
-        fromApp: fromApp,
-        time: DateTime.now(),
-      ));
+      _messages.add(_ChatMessage(text: text, fromApp: fromApp, time: DateTime.now()));
     });
     _scrollToBottom();
   }
 
-  void _addSystemMessage(String text) {
-    if (!mounted) return;
-    setState(() {
-      _messages.add(_ChatMessage(
-        text: text,
-        fromApp: false,
-        time: DateTime.now(),
-      ));
-    });
-    _scrollToBottom();
-  }
+  void _addSystemMessage(String text) => _addMessage(text, fromApp: false);
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -263,7 +212,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  // ─── Build ──────────────────────────────────────────────────────────────────
+  // ── Build ───────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -307,16 +256,15 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  widget.deviceName,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16),
-                ),
+                Text(widget.deviceName,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16),
+                    overflow: TextOverflow.ellipsis),
                 Text(
                   _isConnected
-                      ? (_isReady ? 'Ready to chat' : 'Setting up…')
+                      ? (_isReady ? 'Ready to chat' : 'Setting up\u2026')
                       : 'Disconnected',
                   style: TextStyle(
                       color: Colors.white.withOpacity(0.75), fontSize: 12),
@@ -332,8 +280,7 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Row(
             children: [
               Container(
-                width: 8,
-                height: 8,
+                width: 8, height: 8,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: _isConnected
@@ -362,10 +309,8 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           Icon(Icons.bluetooth_disabled_rounded, color: Colors.white, size: 16),
           SizedBox(width: 8),
-          Text(
-            'Connection lost. Please reconnect.',
-            style: TextStyle(color: Colors.white, fontSize: 13),
-          ),
+          Text('Connection lost. Please reconnect.',
+              style: TextStyle(color: Colors.white, fontSize: 13)),
         ],
       ),
     );
@@ -379,17 +324,13 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Row(
         children: [
           const SizedBox(
-            width: 14,
-            height: 14,
-            child:
-                CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            width: 14, height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              _initMessage,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
-            ),
+            child: Text(_initMessage,
+                style: const TextStyle(color: Colors.white, fontSize: 12)),
           ),
         ],
       ),
@@ -417,7 +358,6 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     }
-
     return ListView.builder(
       controller: _scrollCtrl,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -428,9 +368,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildBubble(_ChatMessage msg) {
     final isApp = msg.fromApp;
-    final appColor = const Color(0xFF1A8FD1);
-    final espColor = Colors.white;
-
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
@@ -440,25 +377,26 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           if (!isApp) ...[
             Container(
-              width: 30,
-              height: 30,
+              width: 30, height: 30,
               margin: const EdgeInsets.only(right: 8),
               decoration: BoxDecoration(
                 color: const Color(0xFF1A8FD1).withOpacity(0.15),
                 shape: BoxShape.circle,
               ),
-              child:
-                  const Icon(Icons.memory, color: Color(0xFF1A8FD1), size: 16),
+              child: const Icon(Icons.memory,
+                  color: Color(0xFF1A8FD1), size: 16),
             ),
           ],
           Flexible(
             child: Container(
               constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.72,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  maxWidth: MediaQuery.of(context).size.width * 0.72),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: isApp ? appColor : espColor,
+                color: isApp
+                    ? const Color(0xFF1A8FD1)
+                    : Colors.white,
                 borderRadius: BorderRadius.only(
                   topLeft: const Radius.circular(18),
                   topRight: const Radius.circular(18),
@@ -467,31 +405,28 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.06),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2)),
                 ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    msg.text,
-                    style: TextStyle(
-                      color: isApp ? Colors.white : const Color(0xFF0D3B66),
-                      fontSize: 15,
-                    ),
-                  ),
+                  Text(msg.text,
+                      style: TextStyle(
+                          color: isApp
+                              ? Colors.white
+                              : const Color(0xFF0D3B66),
+                          fontSize: 15)),
                   const SizedBox(height: 4),
                   Text(
                     _formatTime(msg.time),
                     style: TextStyle(
-                      fontSize: 10,
-                      color: isApp
-                          ? Colors.white.withOpacity(0.65)
-                          : Colors.grey[400],
-                    ),
+                        fontSize: 10,
+                        color: isApp
+                            ? Colors.white.withOpacity(0.65)
+                            : Colors.grey[400]),
                   ),
                 ],
               ),
@@ -499,8 +434,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           if (isApp) ...[
             Container(
-              width: 30,
-              height: 30,
+              width: 30, height: 30,
               margin: const EdgeInsets.only(left: 8),
               decoration: BoxDecoration(
                 color: const Color(0xFF1A8FD1).withOpacity(0.15),
@@ -534,8 +468,8 @@ class _ChatScreenState extends State<ChatScreen> {
               decoration: BoxDecoration(
                 color: const Color(0xFFF0F6FC),
                 borderRadius: BorderRadius.circular(26),
-                border:
-                    Border.all(color: const Color(0xFF1A8FD1).withOpacity(0.3)),
+                border: Border.all(
+                    color: const Color(0xFF1A8FD1).withOpacity(0.3)),
               ),
               child: Row(
                 children: [
@@ -549,12 +483,12 @@ class _ChatScreenState extends State<ChatScreen> {
                       onSubmitted: (_) => _sendMessage(),
                       decoration: InputDecoration(
                         hintText: canSend
-                            ? 'Message ESP32…'
+                            ? 'Message ESP32\u2026'
                             : (_isConnected
-                                ? 'Setting up BLE…'
+                                ? 'Setting up BLE\u2026'
                                 : 'Not connected'),
-                        hintStyle:
-                            TextStyle(color: Colors.grey[400], fontSize: 14),
+                        hintStyle: TextStyle(
+                            color: Colors.grey[400], fontSize: 14),
                         border: InputBorder.none,
                         contentPadding:
                             const EdgeInsets.symmetric(vertical: 12),
@@ -572,8 +506,7 @@ class _ChatScreenState extends State<ChatScreen> {
             onTap: canSend ? _sendMessage : null,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
-              width: 48,
-              height: 48,
+              width: 48, height: 48,
               decoration: BoxDecoration(
                 color: canSend
                     ? const Color(0xFF1A8FD1)
@@ -582,15 +515,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 boxShadow: canSend
                     ? [
                         BoxShadow(
-                          color: const Color(0xFF1A8FD1).withOpacity(0.4),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
-                        ),
+                            color: const Color(0xFF1A8FD1).withOpacity(0.4),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3))
                       ]
                     : [],
               ),
-              child:
-                  const Icon(Icons.send_rounded, color: Colors.white, size: 22),
+              child: const Icon(Icons.send_rounded,
+                  color: Colors.white, size: 22),
             ),
           ),
         ],

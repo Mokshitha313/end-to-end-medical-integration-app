@@ -243,29 +243,48 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         orElse: () => services.first,
       );
 
+      // First pass: match by exact UUID
       for (final c in uartSvc.characteristics) {
         final uuid = c.characteristicUuid.toString().toLowerCase();
-        if (uuid == _uartTxCharUuid || c.properties.write || c.properties.writeWithoutResponse) {
-          _txChar ??= c;
-        }
-        if (uuid == _uartRxCharUuid || c.properties.notify || c.properties.indicate) {
-          _rxChar ??= c;
+        if (uuid == _uartTxCharUuid) _txChar = c;  // 6e400002: App writes here
+        if (uuid == _uartRxCharUuid) _rxChar = c;  // 6e400003: ESP32 notifies here
+      }
+
+      // Second pass: fallback by properties if UUIDs didn't match
+      if (_txChar == null || _rxChar == null) {
+        for (final c in uartSvc.characteristics) {
+          if (_txChar == null &&
+              (c.properties.write || c.properties.writeWithoutResponse)) {
+            _txChar = c;
+          } else if (_rxChar == null &&
+              (c.properties.notify || c.properties.indicate)) {
+            _rxChar = c;
+          }
         }
       }
 
+      debugPrint('TX char (write): \${_txChar?.characteristicUuid}');
+      debugPrint('RX char (notify): \${_rxChar?.characteristicUuid}');
+
       if (_rxChar != null) {
+        // Subscribe BEFORE setNotifyValue — iOS requires listener first
         _rxSub = _rxChar!.onValueReceived.listen(_onData);
+        // Small delay for iOS BLE stack to settle
+        await Future.delayed(const Duration(milliseconds: 300));
         await _rxChar!.setNotifyValue(true);
+        debugPrint('Notifications enabled on RX char');
+      } else {
+        debugPrint('ERROR: RX characteristic not found!');
       }
 
       if (!mounted) return;
       setState(() {
         _isReady = true;
-        _initMsg = '';
+        _initMsg = _rxChar == null ? 'Notify characteristic not found' : '';
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _initMsg = 'BLE setup error: $e');
+      setState(() => _initMsg = 'BLE setup error: \$e');
     }
   }
 
