@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:fl_chart/fl_chart.dart';
 import '../models/bluetooth_device.dart';
 import '../services/api_service.dart';
 
@@ -9,11 +10,12 @@ import '../services/api_service.dart';
 // NUS UUIDs (must match ESP32 firmware)
 // ─────────────────────────────────────────────────────────────────────────────
 const _uartServiceUuid = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const _uartTxCharUuid = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // write
-const _uartRxCharUuid = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify
+const _uartTxCharUuid  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // write
+const _uartRxCharUuid  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Known medical parameter definitions
+// Known medical / sensor parameter definitions
+// Add new sensors here — everything else updates automatically.
 // ─────────────────────────────────────────────────────────────────────────────
 class _ParamDef {
   final String label;
@@ -38,6 +40,28 @@ class _ParamDef {
 }
 
 const _params = <String, _ParamDef>{
+  // ── DHT11 ──
+  'TEMP': _ParamDef(
+    label: 'Temperature',
+    unit: '°C',
+    icon: Icons.thermostat_rounded,
+    color: Color(0xFFE8A020),
+    normalMin: 36.0,
+    normalMax: 37.5,
+    warnMin: 10.0,   // widened for ambient/room temp testing
+    warnMax: 45.0,
+  ),
+  'HUM': _ParamDef(
+    label: 'Humidity',
+    unit: '%',
+    icon: Icons.water_drop_rounded,
+    color: Color(0xFF1A8FD1),
+    normalMin: 30.0,
+    normalMax: 70.0,
+    warnMin: 10.0,
+    warnMax: 90.0,
+  ),
+  // ── Medical sensors (future use) ──
   'HR': _ParamDef(
     label: 'Heart Rate',
     unit: 'BPM',
@@ -52,21 +76,11 @@ const _params = <String, _ParamDef>{
     label: 'SpO\u2082',
     unit: '%',
     icon: Icons.water_drop_rounded,
-    color: Color(0xFF1A8FD1),
+    color: Color(0xFF0D9E8A),
     normalMin: 95,
     normalMax: 100,
     warnMin: 90,
     warnMax: 100,
-  ),
-  'TEMP': _ParamDef(
-    label: 'Temperature',
-    unit: '°C',
-    icon: Icons.thermostat_rounded,
-    color: Color(0xFFE8A020),
-    normalMin: 36.0,
-    normalMax: 37.5,
-    warnMin: 35.0,
-    warnMax: 38.5,
   ),
   'BPSYS': _ParamDef(
     label: 'BP Systolic',
@@ -101,31 +115,22 @@ const _params = <String, _ParamDef>{
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// A single parsed reading (one param, one value)
+// A single parsed reading with history for in-screen chart
 // ─────────────────────────────────────────────────────────────────────────────
 class _Reading {
-  final String key; // e.g. "HR"
+  final String key;
   final double value;
   final DateTime time;
-  bool savedToBackend=false;
 
-  _Reading({
-    required this.key,
-    required this.value,
-    required this.time,
-  });
+  _Reading({required this.key, required this.value, required this.time});
 
   _ParamDef? get def => _params[key];
 
   Color get statusColor {
     final d = def;
     if (d == null) return Colors.grey;
-    if (value >= d.normalMin && value <= d.normalMax) {
-      return const Color(0xFF0D9E8A);
-    }
-    if (value >= d.warnMin && value <= d.warnMax) {
-      return const Color(0xFFE8A020);
-    }
+    if (value >= d.normalMin && value <= d.normalMax) return const Color(0xFF0D9E8A);
+    if (value >= d.warnMin   && value <= d.warnMax)   return const Color(0xFFE8A020);
     return const Color(0xFFD63031);
   }
 }
@@ -133,7 +138,6 @@ class _Reading {
 // ─────────────────────────────────────────────────────────────────────────────
 // LiveDataScreen
 // ─────────────────────────────────────────────────────────────────────────────
-
 class LiveDataScreen extends StatefulWidget {
   final BluetoothDeviceModel device;
 
@@ -144,36 +148,47 @@ class LiveDataScreen extends StatefulWidget {
 }
 
 class _LiveDataScreenState extends State<LiveDataScreen>
-    with SingleTickerProviderStateMixin {
-  // BLE
+    with TickerProviderStateMixin {
+  // ── BLE ──
   BluetoothCharacteristic? _txChar;
   BluetoothCharacteristic? _rxChar;
   StreamSubscription<List<int>>? _rxSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   final StringBuffer _buf = StringBuffer();
 
-  // State
+  // ── State ──
   bool _isConnected = true;
-  bool _isReady = false;
-  String _initMsg = 'Setting up BLE UART\u2026';
+  bool _isReady     = false;
+  String _initMsg   = 'Setting up BLE UART\u2026';
 
-  // Readings: key → latest _Reading
+  // Latest reading per key
   final Map<String, _Reading> _latest = {};
-  // All raw lines received (for the raw log)
+  // History for in-screen chart: key → list of (time, value)
+  final Map<String, List<_Reading>> _history = {};
+  static const int _maxHistory = 50; // keep last 50 points per param
+
+  // Raw log
   final List<String> _rawLog = [];
 
-  // Backend save throttle — save at most once per 5 s per param
+  // Backend save throttle
   final Map<String, DateTime> _lastSaved = {};
+
+  // Tab: 0 = cards, 1 = chart, 2 = raw log
+  late TabController _tabCtrl;
 
   // Pulse animation
   late AnimationController _pulseCtrl;
   late Animation<double> _pulseAnim;
 
-  bool _showRaw = false; // toggle raw log panel
+  // Which param is selected in chart tab
+  String? _chartKey;
 
   @override
   void initState() {
     super.initState();
+
+    _tabCtrl = TabController(length: 3, vsync: this);
+
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
@@ -181,26 +196,26 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     _pulseAnim = Tween<double>(begin: 0.96, end: 1.04)
         .animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
-    _connSub = widget.device.bleDevice.connectionState
-        .listen(_onConnectionStateChanged);
+    _connSub = widget.device.bleDevice.connectionState.listen(_onConnStateChanged);
     _setupUart();
 
-    // Register device with backend
+    // Register device with backend (fire-and-forget)
     ApiService.registerDevice(
-      deviceId: widget.device.id,
+      deviceId:   widget.device.id,
       deviceName: widget.device.name,
     );
   }
 
   @override
   void dispose() {
+    _tabCtrl.dispose();
     _pulseCtrl.dispose();
     _rxSub?.cancel();
     _connSub?.cancel();
     super.dispose();
   }
 
-  // ── BLE setup ──────────────────────────────────────────────────────────────
+  // ── BLE setup ────────────────────────────────────────────────────────────────
 
   Future<void> _setupUart() async {
     try {
@@ -216,14 +231,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           break;
         }
       }
-      // Fallback: any service with write + notify
       uartSvc ??= services.firstWhere(
         (svc) {
           bool hasW = false, hasN = false;
           for (final c in svc.characteristics) {
-            if (c.properties.write || c.properties.writeWithoutResponse) {
-              hasW = true;
-            }
+            if (c.properties.write || c.properties.writeWithoutResponse) hasW = true;
             if (c.properties.notify || c.properties.indicate) hasN = true;
           }
           return hasW && hasN;
@@ -233,14 +245,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
       for (final c in uartSvc.characteristics) {
         final uuid = c.characteristicUuid.toString().toLowerCase();
-        if (uuid == _uartTxCharUuid ||
-            c.properties.write ||
-            c.properties.writeWithoutResponse) {
+        if (uuid == _uartTxCharUuid || c.properties.write || c.properties.writeWithoutResponse) {
           _txChar ??= c;
         }
-        if (uuid == _uartRxCharUuid ||
-            c.properties.notify ||
-            c.properties.indicate) {
+        if (uuid == _uartRxCharUuid || c.properties.notify || c.properties.indicate) {
           _rxChar ??= c;
         }
       }
@@ -261,12 +269,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     }
   }
 
-  void _onConnectionStateChanged(BluetoothConnectionState s) {
+  void _onConnStateChanged(BluetoothConnectionState s) {
     if (!mounted) return;
     setState(() => _isConnected = s == BluetoothConnectionState.connected);
   }
 
-  // ── Data parsing ───────────────────────────────────────────────────────────
+  // ── Data parsing ─────────────────────────────────────────────────────────────
 
   void _onData(List<int> bytes) {
     if (bytes.isEmpty) return;
@@ -284,9 +292,18 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   void _parseLine(String line) {
     if (!mounted) return;
-    setState(() => _rawLog.add(line));
+    setState(() {
+      if (_rawLog.length > 200) _rawLog.removeAt(0);
+      _rawLog.add(line);
+    });
 
-    // Try JSON
+    // Skip status/error lines — show in raw log but don't plot
+    if (line.startsWith('STATUS:') || line.startsWith('ERROR:') ||
+        line.startsWith('CMD_UNKNOWN:')) {
+      return;
+    }
+
+    // Try JSON: {"TEMP":25.4,"HUM":60.2}
     if (line.startsWith('{')) {
       try {
         final obj = jsonDecode(line) as Map<String, dynamic>;
@@ -298,7 +315,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       } catch (_) {}
     }
 
-    // Try "KEY:VALUE,KEY2:VALUE2,..."
+    // Try KEY:VALUE pairs: TEMP:25.4,HUM:60.2
     final pairs = line.split(',');
     bool anyParsed = false;
     for (final pair in pairs) {
@@ -312,7 +329,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       }
     }
 
-    // Fallback: whole line is a number → treat as RAW
+    // Fallback: whole line is a bare number → RAW
     if (!anyParsed) {
       final val = double.tryParse(line);
       if (val != null) _updateParam('RAW', val, line);
@@ -320,11 +337,17 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   void _updateParam(String key, double value, String rawLine) {
-    final now = DateTime.now();
+    final now  = DateTime.now();
     final reading = _Reading(key: key, value: value, time: now);
 
     if (mounted) {
-      setState(() => _latest[key] = reading);
+      setState(() {
+        _latest[key] = reading;
+        _history.putIfAbsent(key, () => []).add(reading);
+        if (_history[key]!.length > _maxHistory) _history[key]!.removeAt(0);
+        // Auto-select first param for chart
+        _chartKey ??= key;
+      });
     }
 
     // Abnormal alert
@@ -338,11 +361,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     if (last == null || now.difference(last).inSeconds >= 5) {
       _lastSaved[key] = now;
       ApiService.storeReading(
-        deviceId: widget.device.id,
-        rawValue: rawLine,
-        readingType: key,
-        value: value,
-        unit: def?.unit,
+        deviceId:      widget.device.id,
+        rawValue:      rawLine,
+        readingType:   key,
+        value:         value,
+        unit:          def?.unit,
         connectionMode: 'BLE',
       );
     }
@@ -350,23 +373,21 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   void _showAlert(String key, double value, _ParamDef def) {
     if (!mounted) return;
-    final msg = '⚠️ Abnormal ${def.label}: '
-        '${value.toStringAsFixed(1)} ${def.unit}';
     ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-        backgroundColor: const Color(0xFFD63031),
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        duration: const Duration(seconds: 4),
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        '⚠️ ${def.label}: ${value.toStringAsFixed(1)} ${def.unit}',
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
       ),
-    );
+      backgroundColor: const Color(0xFFD63031),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      duration: const Duration(seconds: 4),
+    ));
   }
 
-  // ── Send command to ESP32 ──────────────────────────────────────────────────
+  // ── Send command ──────────────────────────────────────────────────────────────
 
   Future<void> _sendCommand(String cmd) async {
     if (_txChar == null || !_isConnected) return;
@@ -386,7 +407,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     }
   }
 
-  // ── Build ──────────────────────────────────────────────────────────────────
+  // ── Build ─────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -396,16 +417,20 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       body: SafeArea(
         child: Column(
           children: [
-            if (!_isConnected)
-              _buildBanner(
-                'Bluetooth disconnected',
-                const Color(0xFFD63031),
-                Icons.bluetooth_disabled,
-              ),
+            if (!_isConnected) _buildBanner('Bluetooth disconnected',
+                const Color(0xFFD63031), Icons.bluetooth_disabled),
             if (!_isReady && _initMsg.isNotEmpty)
-              _buildBanner(
-                  _initMsg, const Color(0xFF1A8FD1), Icons.info_outline),
-            Expanded(child: _buildBody()),
+              _buildBanner(_initMsg, const Color(0xFF1A8FD1), Icons.info_outline),
+            Expanded(
+              child: TabBarView(
+                controller: _tabCtrl,
+                children: [
+                  _buildCardsTab(),
+                  _buildChartTab(),
+                  _buildRawLogTab(),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -438,26 +463,25 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
                         fontSize: 17)),
-                Text(
-                  widget.device.name,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                  overflow: TextOverflow.ellipsis,
-                ),
+                Text(widget.device.name,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    overflow: TextOverflow.ellipsis),
               ],
             ),
           ),
         ],
       ),
-      actions: [
-        IconButton(
-          icon: Icon(
-            _showRaw ? Icons.dashboard_rounded : Icons.terminal_rounded,
-            color: Colors.white,
-          ),
-          tooltip: _showRaw ? 'Show readings' : 'Show raw log',
-          onPressed: () => setState(() => _showRaw = !_showRaw),
-        ),
-      ],
+      bottom: TabBar(
+        controller: _tabCtrl,
+        indicatorColor: Colors.white,
+        labelColor: Colors.white,
+        unselectedLabelColor: Colors.white60,
+        tabs: const [
+          Tab(icon: Icon(Icons.dashboard_rounded), text: 'Live'),
+          Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+          Tab(icon: Icon(Icons.terminal_rounded),   text: 'Raw'),
+        ],
+      ),
     );
   }
 
@@ -480,13 +504,40 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     );
   }
 
-  Widget _buildBody() {
-    if (_showRaw) return _buildRawLog();
-    if (_latest.isEmpty) return _buildWaiting();
-    return _buildReadingsGrid();
-  }
+  // ── Tab 0: Cards ─────────────────────────────────────────────────────────────
 
-  // ── Waiting state ─────────────────────────────────────────────────────────
+  Widget _buildCardsTab() {
+    if (_latest.isEmpty) return _buildWaiting();
+
+    final entries = _latest.entries.toList();
+    return RefreshIndicator(
+      onRefresh: () async => setState(() {}),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            _buildSummaryRow(),
+            const SizedBox(height: 16),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 1.1,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (_, i) => _buildReadingCard(entries[i].value),
+            ),
+            const SizedBox(height: 16),
+            _buildCommandRow(),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildWaiting() {
     return Center(
@@ -515,14 +566,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
           ),
           if (_isReady) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             Text(
-              'ESP32 must send data in format:\n'
-              'HR:75  or  HR:75,SPO2:98,TEMP:36.5\n'
-              'or JSON: {"HR":75,"SPO2":98}',
+              'DHT11 sends: TEMP:25.4,HUM:60.2\nor JSON: {"TEMP":25.4,"HUM":60.2}',
               textAlign: TextAlign.center,
-              style:
-                  TextStyle(color: Colors.grey[400], fontSize: 12, height: 1.6),
+              style: TextStyle(color: Colors.grey[400], fontSize: 12, height: 1.6),
             ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
@@ -538,41 +586,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             ),
           ],
         ],
-      ),
-    );
-  }
-
-  // ── Readings grid ─────────────────────────────────────────────────────────
-
-  Widget _buildReadingsGrid() {
-    final entries = _latest.entries.toList();
-    return RefreshIndicator(
-      onRefresh: () async => setState(() {}),
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // Connection/device summary row
-            _buildSummaryRow(),
-            const SizedBox(height: 16),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 1.15,
-              ),
-              itemCount: entries.length,
-              itemBuilder: (_, i) => _buildReadingCard(entries[i].value),
-            ),
-            const SizedBox(height: 16),
-            // Quick command buttons
-            _buildCommandRow(),
-          ],
-        ),
       ),
     );
   }
@@ -594,19 +607,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           Icons.analytics_rounded,
         ),
         const Spacer(),
-        Text(
-          'Live',
-          style: TextStyle(
-              color: _isConnected && _isReady
-                  ? const Color(0xFF0D9E8A)
-                  : Colors.grey,
-              fontSize: 12,
-              fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(width: 4),
         Container(
-          width: 8,
-          height: 8,
+          width: 8, height: 8,
           decoration: BoxDecoration(
             color: _isConnected && _isReady
                 ? const Color(0xFF0D9E8A)
@@ -614,6 +616,14 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             shape: BoxShape.circle,
           ),
         ),
+        const SizedBox(width: 4),
+        Text('Live',
+            style: TextStyle(
+                color: _isConnected && _isReady
+                    ? const Color(0xFF0D9E8A)
+                    : Colors.grey,
+                fontSize: 12,
+                fontWeight: FontWeight.w600)),
       ],
     );
   }
@@ -639,13 +649,13 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   Widget _buildReadingCard(_Reading r) {
-    final def = _params[r.key];
+    final def   = _params[r.key];
     final color = r.statusColor;
     final label = def?.label ?? r.key;
-    final unit = def?.unit ?? '';
-    final icon = def?.icon ?? Icons.data_usage_rounded;
+    final unit  = def?.unit  ?? '';
+    final icon  = def?.icon  ?? Icons.data_usage_rounded;
 
-    String statusText = 'Unknown';
+    String statusText = 'OK';
     if (def != null) {
       if (r.value >= def.normalMin && r.value <= def.normalMax) {
         statusText = 'Normal';
@@ -656,8 +666,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       }
     }
 
+    // Mini sparkline from history
+    final hist = _history[r.key] ?? [];
+
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -691,22 +704,68 @@ class _LiveDataScreenState extends State<LiveDataScreen>
               ),
             ],
           ),
-          const Spacer(),
+          const SizedBox(height: 4),
           Text(
             r.value % 1 == 0
                 ? r.value.toInt().toString()
                 : r.value.toStringAsFixed(1),
             style: TextStyle(
-                fontSize: 32, fontWeight: FontWeight.bold, color: color),
+                fontSize: 30, fontWeight: FontWeight.bold, color: color),
           ),
           Text(unit,
               style: TextStyle(fontSize: 11, color: color.withOpacity(0.8))),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(label,
               style: const TextStyle(
                   fontSize: 12,
                   color: Color(0xFF5E7A99),
                   fontWeight: FontWeight.w500)),
+          // Sparkline
+          if (hist.length > 2) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 28,
+              child: _buildSparkline(hist, color),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSparkline(List<_Reading> hist, Color color) {
+    final spots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+    for (int i = 0; i < hist.length; i++) {
+      if (hist[i].value < minY) minY = hist[i].value;
+      if (hist[i].value > maxY) maxY = hist[i].value;
+      spots.add(FlSpot(i.toDouble(), hist[i].value));
+    }
+    final pad = ((maxY - minY) * 0.2).clamp(0.5, double.infinity);
+
+    return LineChart(
+      LineChartData(
+        gridData: const FlGridData(show: false),
+        titlesData: const FlTitlesData(
+          leftTitles:   AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles:  AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          topTitles:    AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        ),
+        borderData: FlBorderData(show: false),
+        minY: minY - pad,
+        maxY: maxY + pad,
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: true,
+            color: color,
+            barWidth: 1.5,
+            dotData: const FlDotData(show: false),
+            belowBarData:
+                BarAreaData(show: true, color: color.withOpacity(0.10)),
+          ),
         ],
       ),
     );
@@ -715,29 +774,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   Widget _buildCommandRow() {
     return Row(
       children: [
-        Expanded(
-          child: _cmdButton(
-            'START',
-            Icons.play_arrow_rounded,
-            const Color(0xFF0D9E8A),
-          ),
-        ),
+        Expanded(child: _cmdButton('START',  Icons.play_arrow_rounded, const Color(0xFF0D9E8A))),
         const SizedBox(width: 10),
-        Expanded(
-          child: _cmdButton(
-            'STOP',
-            Icons.stop_rounded,
-            const Color(0xFFD63031),
-          ),
-        ),
+        Expanded(child: _cmdButton('STOP',   Icons.stop_rounded,       const Color(0xFFD63031))),
         const SizedBox(width: 10),
-        Expanded(
-          child: _cmdButton(
-            'STATUS',
-            Icons.info_outline_rounded,
-            const Color(0xFF1A8FD1),
-          ),
-        ),
+        Expanded(child: _cmdButton('STATUS', Icons.info_outline_rounded, const Color(0xFF1A8FD1))),
       ],
     );
   }
@@ -756,14 +797,222 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     );
   }
 
-  // ── Raw log ───────────────────────────────────────────────────────────────
+  // ── Tab 1: Full Chart ─────────────────────────────────────────────────────────
 
-  Widget _buildRawLog() {
+  Widget _buildChartTab() {
+    if (_history.isEmpty) {
+      return const Center(
+          child: Text('No data yet — waiting for readings…',
+              style: TextStyle(color: Color(0xFF5E7A99))));
+    }
+
+    final keys = _history.keys.toList();
+    _chartKey ??= keys.first;
+
+    final hist = _history[_chartKey!] ?? [];
+    if (hist.isEmpty) {
+      return const Center(
+          child: Text('No data for this parameter',
+              style: TextStyle(color: Color(0xFF5E7A99))));
+    }
+
+    final def   = _params[_chartKey!];
+    final color = def?.color ?? const Color(0xFF1A8FD1);
+    final unit  = def?.unit  ?? '';
+
+    final spots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+    for (int i = 0; i < hist.length; i++) {
+      if (hist[i].value < minY) minY = hist[i].value;
+      if (hist[i].value > maxY) maxY = hist[i].value;
+      spots.add(FlSpot(i.toDouble(), hist[i].value));
+    }
+    final pad = ((maxY - minY) * 0.2).clamp(1.0, double.infinity);
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          // Param selector chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: keys.map((k) {
+                final d  = _params[k];
+                final c  = d?.color ?? const Color(0xFF1A8FD1);
+                final selected = k == _chartKey;
+                return GestureDetector(
+                  onTap: () => setState(() => _chartKey = k),
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: selected ? c : Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: selected ? c : Colors.grey.withOpacity(0.3)),
+                    ),
+                    child: Text(d?.label ?? k,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: selected ? Colors.white : const Color(0xFF5E7A99),
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.normal)),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          // Latest value display
+          Row(
+            children: [
+              Text(
+                _latest[_chartKey!] != null
+                    ? '${_latest[_chartKey!]!.value.toStringAsFixed(1)} $unit'
+                    : '--',
+                style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.bold,
+                    color: color),
+              ),
+              const SizedBox(width: 10),
+              Text(def?.label ?? _chartKey!,
+                  style: const TextStyle(
+                      color: Color(0xFF5E7A99), fontSize: 14)),
+              const Spacer(),
+              Text('${hist.length} pts',
+                  style: TextStyle(color: Colors.grey[400], fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Normal range indicator
+          if (def != null)
+            Row(
+              children: [
+                const Icon(Icons.check_circle_outline,
+                    size: 13, color: Color(0xFF0D9E8A)),
+                const SizedBox(width: 4),
+                Text(
+                  'Normal: ${def.normalMin}–${def.normalMax} $unit',
+                  style: const TextStyle(
+                      fontSize: 12, color: Color(0xFF5E7A99)),
+                ),
+              ],
+            ),
+          const SizedBox(height: 16),
+          // Main chart
+          Expanded(
+            child: LineChart(
+              LineChartData(
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  getDrawingHorizontalLine: (_) => FlLine(
+                      color: Colors.grey.withOpacity(0.15), strokeWidth: 1),
+                ),
+                titlesData: FlTitlesData(
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 44,
+                      getTitlesWidget: (v, _) => Text(
+                        v.toStringAsFixed(1),
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF5E7A99)),
+                      ),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      interval: (hist.length / 5)
+                          .ceilToDouble()
+                          .clamp(1, 9999),
+                      getTitlesWidget: (v, _) => Text(
+                        '${v.toInt() + 1}',
+                        style: const TextStyle(
+                            fontSize: 10, color: Color(0xFF5E7A99)),
+                      ),
+                    ),
+                  ),
+                  topTitles:   const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                ),
+                borderData: FlBorderData(
+                    show: true,
+                    border: Border.all(
+                        color: Colors.grey.withOpacity(0.2), width: 1)),
+                minY: minY - pad,
+                maxY: maxY + pad,
+                // Normal range horizontal band
+                extraLinesData: def == null
+                    ? null
+                    : ExtraLinesData(horizontalLines: [
+                        HorizontalLine(
+                          y: def.normalMin,
+                          color: const Color(0xFF0D9E8A).withOpacity(0.4),
+                          strokeWidth: 1,
+                          dashArray: [6, 4],
+                          label: HorizontalLineLabel(
+                            show: true,
+                            alignment: Alignment.topRight,
+                            style: const TextStyle(
+                                fontSize: 9, color: Color(0xFF0D9E8A)),
+                            labelResolver: (l) => 'min',
+                          ),
+                        ),
+                        HorizontalLine(
+                          y: def.normalMax,
+                          color: const Color(0xFF0D9E8A).withOpacity(0.4),
+                          strokeWidth: 1,
+                          dashArray: [6, 4],
+                          label: HorizontalLineLabel(
+                            show: true,
+                            alignment: Alignment.topRight,
+                            style: const TextStyle(
+                                fontSize: 9, color: Color(0xFF0D9E8A)),
+                            labelResolver: (l) => 'max',
+                          ),
+                        ),
+                      ]),
+                lineBarsData: [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: true,
+                    color: color,
+                    barWidth: 2.5,
+                    dotData: FlDotData(
+                      show: hist.length <= 30,
+                      getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
+                          radius: 3,
+                          color: color,
+                          strokeWidth: 1.5,
+                          strokeColor: Colors.white),
+                    ),
+                    belowBarData: BarAreaData(
+                        show: true,
+                        color: color.withOpacity(0.08)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Tab 2: Raw log ────────────────────────────────────────────────────────────
+
+  Widget _buildRawLogTab() {
     if (_rawLog.isEmpty) {
       return const Center(
-        child:
-            Text('No raw data yet', style: TextStyle(color: Color(0xFF5E7A99))),
-      );
+          child: Text('No raw data yet',
+              style: TextStyle(color: Color(0xFF5E7A99))));
     }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
@@ -771,19 +1020,24 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       reverse: true,
       itemBuilder: (_, i) {
         final line = _rawLog[_rawLog.length - 1 - i];
+        final isError = line.startsWith('ERROR:') || line.startsWith('STATUS:');
         return Container(
           margin: const EdgeInsets.only(bottom: 4),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: const Color(0xFF0D3B66).withOpacity(0.04),
+            color: isError
+                ? const Color(0xFFD63031).withOpacity(0.06)
+                : const Color(0xFF0D3B66).withOpacity(0.04),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
             line,
-            style: const TextStyle(
+            style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 12,
-                color: Color(0xFF0D3B66)),
+                color: isError
+                    ? const Color(0xFFD63031)
+                    : const Color(0xFF0D3B66)),
           ),
         );
       },

@@ -23,7 +23,7 @@ const bool _kIsPhysicalPhone = true;
 const bool _kIsAndroidEmulator = false;
 
 /// Your laptop's LAN IP — only needed when [_kIsPhysicalPhone] is true.
-const String _kPhysicalDeviceIp = '10.124.89.198';
+const String _kPhysicalDeviceIp = '10.2.139.65';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DO NOT EDIT BELOW THIS LINE

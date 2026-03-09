@@ -20,10 +20,9 @@ class _HistoryScreenState extends State<HistoryScreen>
   String? _error;
 
   // Filter
-  String? _filterType; // null = all types
+  String? _filterType;   // null = all types
   String? _filterDevice; // null = all devices
 
-  // For the mini chart
   late TabController _tabCtrl;
 
   // Unique types and devices extracted from data
@@ -46,10 +45,8 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   List<Map<String, dynamic>> get _filtered {
     return _readings.where((r) {
-      if (_filterType != null && r['reading_type'] != _filterType) return false;
-      if (_filterDevice != null && r['device_id'] != _filterDevice) {
-        return false;
-      }
+      if (_filterType   != null && r['reading_type'] != _filterType)   return false;
+      if (_filterDevice != null && r['device_id']    != _filterDevice) return false;
       return true;
     }).toList();
   }
@@ -68,22 +65,13 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Future<void> _fetchReadings() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() { _loading = true; _error = null; });
     final result = await ApiService.getReadings(limit: 200);
     if (!mounted) return;
     if (result.success) {
-      setState(() {
-        _readings = result.data!;
-        _loading = false;
-      });
+      setState(() { _readings = result.data!; _loading = false; });
     } else {
-      setState(() {
-        _error = result.error;
-        _loading = false;
-      });
+      setState(() { _error = result.error; _loading = false; });
     }
   }
 
@@ -119,7 +107,7 @@ class _HistoryScreenState extends State<HistoryScreen>
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white60,
           tabs: const [
-            Tab(icon: Icon(Icons.list_rounded), text: 'List'),
+            Tab(icon: Icon(Icons.list_rounded),       text: 'List'),
             Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
           ],
         ),
@@ -134,10 +122,7 @@ class _HistoryScreenState extends State<HistoryScreen>
                     Expanded(
                       child: TabBarView(
                         controller: _tabCtrl,
-                        children: [
-                          _buildList(),
-                          _buildChart(),
-                        ],
+                        children: [_buildList(), _buildChart()],
                       ),
                     ),
                   ],
@@ -154,8 +139,7 @@ class _HistoryScreenState extends State<HistoryScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.cloud_off_rounded,
-                size: 60, color: Color(0xFFD63031)),
+            const Icon(Icons.cloud_off_rounded, size: 60, color: Color(0xFFD63031)),
             const SizedBox(height: 16),
             Text(_error ?? 'Unknown error',
                 textAlign: TextAlign.center,
@@ -193,12 +177,12 @@ class _HistoryScreenState extends State<HistoryScreen>
           ..._readingTypes.map((t) => _filterChip(
                 t,
                 _filterType == t,
-                () =>
-                    setState(() => _filterType = (_filterType == t) ? null : t),
+                () => setState(
+                    () => _filterType = (_filterType == t) ? null : t),
               )),
           const SizedBox(width: 12),
           ..._deviceIds.map((d) => _filterChip(
-                d.length > 14 ? '…${d.substring(d.length - 10)}' : d,
+                d.length > 14 ? '\u2026${d.substring(d.length - 10)}' : d,
                 _filterDevice == d,
                 () => setState(
                     () => _filterDevice = (_filterDevice == d) ? null : d),
@@ -221,13 +205,12 @@ class _HistoryScreenState extends State<HistoryScreen>
           border: Border.all(
               color: selected ? active : Colors.grey.withOpacity(0.3)),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-              fontSize: 12,
-              color: selected ? Colors.white : const Color(0xFF5E7A99),
-              fontWeight: selected ? FontWeight.w600 : FontWeight.normal),
-        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 12,
+                color: selected ? Colors.white : const Color(0xFF5E7A99),
+                fontWeight:
+                    selected ? FontWeight.w600 : FontWeight.normal)),
       ),
     );
   }
@@ -238,9 +221,8 @@ class _HistoryScreenState extends State<HistoryScreen>
     final rows = _filtered;
     if (rows.isEmpty) {
       return const Center(
-        child: Text('No readings found',
-            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)),
-      );
+          child: Text('No readings found',
+              style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)));
     }
     return RefreshIndicator(
       onRefresh: _fetchReadings,
@@ -253,12 +235,12 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Widget _buildReadingTile(Map<String, dynamic> r, int i) {
-    final type = (r['reading_type'] as String?) ?? 'RAW';
-    final value = r['value'];
-    final unit = (r['unit'] as String?) ?? '';
-    final raw = r['raw_value'] as String? ?? '';
-    final ts = r['timestamp'] as String? ?? '';
-    final deviceId = r['device_id'] as String? ?? '';
+    final type     = (r['reading_type'] as String?) ?? 'RAW';
+    final value    = r['value'];
+    final unit     = (r['unit']      as String?) ?? '';
+    final raw      = r['raw_value']  as String? ?? '';
+    final ts       = r['timestamp']  as String? ?? '';
+    final deviceId = r['device_id']  as String? ?? '';
 
     final color = _typeColor(type);
 
@@ -323,15 +305,13 @@ class _HistoryScreenState extends State<HistoryScreen>
                   ],
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  raw,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey[500],
-                      fontFamily: 'monospace'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                Text(raw,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey[500],
+                        fontFamily: 'monospace'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 3),
                 Row(
                   children: [
@@ -348,9 +328,10 @@ class _HistoryScreenState extends State<HistoryScreen>
                     Flexible(
                       child: Text(
                         deviceId.length > 12
-                            ? '${deviceId.substring(0, 10)}…'
+                            ? '${deviceId.substring(0, 10)}\u2026'
                             : deviceId,
-                        style: TextStyle(fontSize: 11, color: Colors.grey[400]),
+                        style:
+                            TextStyle(fontSize: 11, color: Colors.grey[400]),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -367,21 +348,18 @@ class _HistoryScreenState extends State<HistoryScreen>
   // ── Chart view ─────────────────────────────────────────────────────────────
 
   Widget _buildChart() {
-    // Use filtered data where value is numeric, pick the selected type
     final chartData = _filtered
         .where((r) => r['value'] != null && r['reading_type'] != null)
         .toList()
         .reversed
-        .toList(); // oldest first
+        .toList();
 
     if (chartData.isEmpty) {
       return const Center(
-        child: Text('No numeric data to chart',
-            style: TextStyle(color: Color(0xFF5E7A99))),
-      );
+          child: Text('No numeric data to chart',
+              style: TextStyle(color: Color(0xFF5E7A99))));
     }
 
-    // Group by type for multi-line, but render chosen type
     final activeType = _filterType ?? _readingTypes.firstOrNull ?? '';
     final typeData =
         chartData.where((r) => r['reading_type'] == activeType).toList();
@@ -391,7 +369,8 @@ class _HistoryScreenState extends State<HistoryScreen>
         child: Text(
           'Select a reading type filter\nto see its trend chart.',
           textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.grey[500], fontSize: 14, height: 1.6),
+          style: TextStyle(
+              color: Colors.grey[500], fontSize: 14, height: 1.6),
         ),
       );
     }
@@ -432,7 +411,8 @@ class _HistoryScreenState extends State<HistoryScreen>
                   show: true,
                   drawVerticalLine: false,
                   getDrawingHorizontalLine: (_) => FlLine(
-                      color: Colors.grey.withOpacity(0.15), strokeWidth: 1),
+                      color: Colors.grey.withOpacity(0.15),
+                      strokeWidth: 1),
                 ),
                 titlesData: FlTitlesData(
                   leftTitles: AxisTitles(
@@ -458,16 +438,13 @@ class _HistoryScreenState extends State<HistoryScreen>
                       ),
                     ),
                   ),
-                  topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false)),
+                  topTitles:   const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                 ),
                 borderData: FlBorderData(
-                  show: true,
-                  border:
-                      Border.all(color: Colors.grey.withOpacity(0.2), width: 1),
-                ),
+                    show: true,
+                    border: Border.all(
+                        color: Colors.grey.withOpacity(0.2), width: 1)),
                 minY: minY,
                 maxY: maxY,
                 lineBarsData: [
@@ -478,16 +455,15 @@ class _HistoryScreenState extends State<HistoryScreen>
                     barWidth: 2.5,
                     dotData: FlDotData(
                       show: spots.length <= 30,
-                      getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
-                          radius: 3,
-                          color: color,
-                          strokeWidth: 1,
-                          strokeColor: Colors.white),
+                      getDotPainter: (_, __, ___, ____) =>
+                          FlDotCirclePainter(
+                              radius: 3,
+                              color: color,
+                              strokeWidth: 1,
+                              strokeColor: Colors.white),
                     ),
                     belowBarData: BarAreaData(
-                      show: true,
-                      color: color.withOpacity(0.08),
-                    ),
+                        show: true, color: color.withOpacity(0.08)),
                   ),
                 ],
               ),
@@ -498,42 +474,31 @@ class _HistoryScreenState extends State<HistoryScreen>
     );
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
+  // ── Color & icon helpers — ADD NEW TYPES HERE ─────────────────────────────
 
   Color _typeColor(String type) {
     switch (type.toUpperCase()) {
-      case 'HR':
-        return const Color(0xFFD63031);
-      case 'SPO2':
-        return const Color(0xFF1A8FD1);
-      case 'TEMP':
-        return const Color(0xFFE8A020);
-      case 'BPSYS':
-        return const Color(0xFF6C5CE7);
-      case 'BPDIA':
-        return const Color(0xFFA29BFE);
-      case 'GLUCOSE':
-        return const Color(0xFF00B894);
-      default:
-        return const Color(0xFF5E7A99);
+      case 'TEMP':    return const Color(0xFFE8A020);
+      case 'HUM':     return const Color(0xFF1A8FD1);  // ← DHT11 humidity
+      case 'HR':      return const Color(0xFFD63031);
+      case 'SPO2':    return const Color(0xFF0D9E8A);
+      case 'BPSYS':   return const Color(0xFF6C5CE7);
+      case 'BPDIA':   return const Color(0xFFA29BFE);
+      case 'GLUCOSE': return const Color(0xFF00B894);
+      default:        return const Color(0xFF5E7A99);
     }
   }
 
   IconData _typeIcon(String type) {
     switch (type.toUpperCase()) {
-      case 'HR':
-        return Icons.favorite_rounded;
-      case 'SPO2':
-        return Icons.water_drop_rounded;
-      case 'TEMP':
-        return Icons.thermostat_rounded;
+      case 'TEMP':    return Icons.thermostat_rounded;
+      case 'HUM':     return Icons.water_drop_rounded; // ← DHT11 humidity
+      case 'HR':      return Icons.favorite_rounded;
+      case 'SPO2':    return Icons.water_drop_rounded;
       case 'BPSYS':
-      case 'BPDIA':
-        return Icons.show_chart_rounded;
-      case 'GLUCOSE':
-        return Icons.opacity_rounded;
-      default:
-        return Icons.data_usage_rounded;
+      case 'BPDIA':   return Icons.show_chart_rounded;
+      case 'GLUCOSE': return Icons.opacity_rounded;
+      default:        return Icons.data_usage_rounded;
     }
   }
 }
