@@ -74,7 +74,32 @@ class ApiService {
         return detail.toString();
       }
     } catch (_) {}
-    return '$fallback (HTTP ${res.statusCode})';
+    switch (res.statusCode) {
+      case 400: return 'Invalid details. Please check and try again.';
+      case 401: return 'Incorrect email or password.';
+      case 403: return 'Access denied. Please login again.';
+      case 404: return 'Account not found. Please sign up first.';
+      case 409: return 'An account with this email already exists.';
+      case 500: return 'Server error. Please try again later.';
+      default:  return '$fallback. Please try again.';
+    }
+  }
+
+  static String _friendlyError(dynamic e) {
+    if (e is SocketException) {
+      return 'Cannot connect to server. Check your internet connection.';
+    }
+    final msg = e.toString();
+    if (msg.contains('TimeoutException') || msg.contains('timed out')) {
+      return 'Connection timed out. Please check your internet and try again.';
+    }
+    if (msg.contains('SocketException') || msg.contains('Connection refused')) {
+      return 'Cannot reach server. Make sure you are connected to the internet.';
+    }
+    if (msg.contains('HandshakeException')) {
+      return 'Secure connection failed. Please try again.';
+    }
+    return 'Something went wrong. Please try again.';
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -110,10 +135,8 @@ class ApiService {
         return ApiResult.ok(body);
       }
       return ApiResult.err(_parseError(res, 'Registration failed'));
-    } on SocketException {
-      return ApiResult.err('Cannot reach server. Check IP in config.dart.');
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -139,10 +162,8 @@ class ApiService {
         return ApiResult.ok(body);
       }
       return ApiResult.err(_parseError(res, 'Login failed'));
-    } on SocketException {
-      return ApiResult.err('Cannot reach server. Check IP in config.dart.');
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -157,7 +178,7 @@ class ApiService {
       }
       return ApiResult.err(_parseError(res, 'Failed to get profile'));
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -188,7 +209,7 @@ class ApiService {
       }
       return ApiResult.err(_parseError(res, 'Device registration failed'));
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -204,7 +225,7 @@ class ApiService {
       }
       return ApiResult.err(_parseError(res, 'Failed to fetch devices'));
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -244,7 +265,7 @@ class ApiService {
       }
       return ApiResult.err(_parseError(res, 'Failed to store reading'));
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 
@@ -272,7 +293,7 @@ class ApiService {
       }
       return ApiResult.err(_parseError(res, 'Failed to fetch readings'));
     } catch (e) {
-      return ApiResult.err('Error: $e');
+      return ApiResult.err(_friendlyError(e));
     }
   }
 

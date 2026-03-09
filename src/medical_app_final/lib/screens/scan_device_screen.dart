@@ -92,9 +92,6 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     });
 
     try {
-      // await FlutterBluePlus.startScan(
-      //   timeout: const Duration(seconds: 30),
-      // );
       if (defaultTargetPlatform == TargetPlatform.android) {
         await FlutterBluePlus.startScan(
           timeout: const Duration(seconds: 30),
@@ -113,8 +110,8 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
           if (!_deviceIds.contains(deviceId)) {
             final device = BluetoothDeviceModel.fromScanResult(result);
 
-            // 🔴 FIXED: Only add ESP32 devices
-            if (mounted) {
+            // Only add ESP32/Arduino/MediCare devices — filters out all other BLE devices
+            if (device.isESP32 && mounted) {
               setState(() {
                 _deviceIds.add(deviceId);
                 _devices.add(device);
@@ -134,7 +131,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       });
     } catch (e) {
       setState(() {
-        _errorMessage = 'Error scanning: $e';
+        _errorMessage = 'Scan failed. Make sure Bluetooth is on and try again.';
         _isScanning = false;
       });
     }
