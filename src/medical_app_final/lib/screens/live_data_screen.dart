@@ -107,7 +107,7 @@ class _Reading {
   final String key; // e.g. "HR"
   final double value;
   final DateTime time;
-  bool savedToBackend;
+  bool savedToBackend=false;
 
   _Reading({
     required this.key,
