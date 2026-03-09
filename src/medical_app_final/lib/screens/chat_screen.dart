@@ -104,8 +104,9 @@ class _ChatScreenState extends State<ChatScreen> {
         for (final svc in services) {
           bool hasWrite = false, hasNotify = false;
           for (final c in svc.characteristics) {
-            if (c.properties.write || c.properties.writeWithoutResponse)
+            if (c.properties.write || c.properties.writeWithoutResponse) {
               hasWrite = true;
+            }
             if (c.properties.notify || c.properties.indicate) hasNotify = true;
           }
           if (hasWrite && hasNotify) {

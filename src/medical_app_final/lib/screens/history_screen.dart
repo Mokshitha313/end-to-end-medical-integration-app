@@ -47,8 +47,9 @@ class _HistoryScreenState extends State<HistoryScreen>
   List<Map<String, dynamic>> get _filtered {
     return _readings.where((r) {
       if (_filterType != null && r['reading_type'] != _filterType) return false;
-      if (_filterDevice != null && r['device_id'] != _filterDevice)
+      if (_filterDevice != null && r['device_id'] != _filterDevice) {
         return false;
+      }
       return true;
     }).toList();
   }

@@ -113,7 +113,6 @@ class _Reading {
     required this.key,
     required this.value,
     required this.time,
-    this.savedToBackend = false,
   });
 
   _ParamDef? get def => _params[key];
@@ -222,8 +221,9 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         (svc) {
           bool hasW = false, hasN = false;
           for (final c in svc.characteristics) {
-            if (c.properties.write || c.properties.writeWithoutResponse)
+            if (c.properties.write || c.properties.writeWithoutResponse) {
               hasW = true;
+            }
             if (c.properties.notify || c.properties.indicate) hasN = true;
           }
           return hasW && hasN;
