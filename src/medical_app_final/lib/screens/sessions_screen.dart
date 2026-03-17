@@ -31,7 +31,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final result = await ApiService.getSessions(limit: 100);
     if (!mounted) return;
     if (result.success) {
-      setState(() { _sessions = result.data!; _loading = false; });
+      setState(() { _sessions = result.data ?? <Map<String, dynamic>>[]; _loading = false; });
     } else {
       setState(() { _error = result.error; _loading = false; });
     }
@@ -69,7 +69,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final ok = await ApiService.deleteSession(sessionId);
     if (!mounted) return;
     if (ok) {
-      setState(() => _sessions.removeWhere((s) => s['session_id'] == sessionId));
+      setState(() => _sessions.removeWhere((s) {
+        final id = (s['id'] ?? s['session_id'])?.toString();
+        return id == sessionId;
+      }));
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Session deleted'),
         backgroundColor: Color(0xFF0D9E8A),
@@ -182,14 +185,16 @@ class _SessionsScreenState extends State<SessionsScreen> {
   }
 
   Widget _buildSessionCard(Map<String, dynamic> session) {
-    final sessionId   = session['session_id'] as String;
-    final deviceName  = session['device_name'] as String? ?? 'Unknown';
-    final status      = session['status']      as String? ?? 'unknown';
-    final count       = session['reading_count'] as int? ?? 0;
+    final sessionId   = (session['id'] ?? session['session_id'])?.toString() ?? '';
+    final deviceName  = (session['session_name'] ?? session['device_name'] ?? session['device_id']) as String? ?? 'Unknown';
+    final backendStatus = session['status'] as String?;
+    final active = session['is_active'] == true;
+    final status      = backendStatus ?? (active ? 'recording' : 'completed');
+    final count       = (session['reading_count'] as num?)?.toInt() ?? 0;
     final params      = (session['params_recorded'] as List?)?.cast<String>() ?? [];
-    final durationS   = session['duration_seconds'] as int?;
-    final startStr    = session['started_at'] as String? ?? '';
-    final endStr      = session['ended_at']   as String?;
+    final durationS   = (session['duration_seconds'] as num?)?.toInt();
+    final startStr    = (session['start_time'] ?? session['started_at']) as String? ?? '';
+    final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
 
     final isCompleted  = status == 'completed';
     final isRecording  = status == 'recording';
@@ -213,9 +218,17 @@ class _SessionsScreenState extends State<SessionsScreen> {
     } catch (_) {}
 
     String durationLabel = '—';
-    if (durationS != null) {
-      final m = (durationS ~/ 60).toString().padLeft(2, '0');
-      final s = (durationS  % 60).toString().padLeft(2, '0');
+    int? effectiveDurationS = durationS;
+    if (effectiveDurationS == null && startStr.isNotEmpty && endStr != null) {
+      try {
+        final ds = DateTime.parse(startStr);
+        final de = DateTime.parse(endStr);
+        effectiveDurationS = de.difference(ds).inSeconds;
+      } catch (_) {}
+    }
+    if (effectiveDurationS != null) {
+      final m = (effectiveDurationS ~/ 60).toString().padLeft(2, '0');
+      final s = (effectiveDurationS % 60).toString().padLeft(2, '0');
       durationLabel = '$m:$s';
     }
 

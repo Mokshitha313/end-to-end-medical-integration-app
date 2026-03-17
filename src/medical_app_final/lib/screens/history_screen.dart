@@ -69,7 +69,7 @@ class _HistoryScreenState extends State<HistoryScreen>
     final result = await ApiService.getReadings(limit: 200);
     if (!mounted) return;
     if (result.success) {
-      setState(() { _readings = result.data!; _loading = false; });
+      setState(() { _readings = result.data ?? <Map<String, dynamic>>[]; _loading = false; });
     } else {
       setState(() { _error = result.error; _loading = false; });
     }

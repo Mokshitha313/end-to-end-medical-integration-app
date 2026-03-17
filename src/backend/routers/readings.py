@@ -1,10 +1,3 @@
-"""
-MediCare — Readings Router (updated)
-Added optional session_id field so readings can be linked to a session.
-
-Replace: src/backend/routers/readings.py
-"""
-
 from fastapi import APIRouter, Depends, Query
 from datetime import datetime, timezone
 from typing import Optional
@@ -27,21 +20,26 @@ async def store_reading(
     now = datetime.now(timezone.utc)
 
     doc = {
-        "user_id":        user_id,
-        "device_id":      data.device_id,
-        "raw_value":      data.raw_value,
-        "reading_type":   data.reading_type,
-        "value":          data.value,
-        "unit":           data.unit,
-        "timestamp":      now,
+        "user_id": user_id,
+        "device_id": data.device_id,
+        "raw_value": data.raw_value,
+        "reading_type": data.reading_type,
+        "value": data.value,
+        "unit": data.unit,
+        "timestamp": now,
         "connection_mode": data.connection_mode,
+        "session_id": data.session_id,
+        "patient_id": data.patient_id,
     }
 
-    # Link to session if provided
-    if hasattr(data, "session_id") and data.session_id:
-        doc["session_id"] = data.session_id
-
     result = await db.readings.insert_one(doc)
+
+    # Increment session reading count if session_id provided
+    if data.session_id:
+        await db.sessions.update_one(
+            {"_id": ObjectId(data.session_id)},
+            {"$inc": {"reading_count": 1}},
+        )
 
     return ReadingResponse(
         id=str(result.inserted_id),
@@ -53,6 +51,8 @@ async def store_reading(
         unit=data.unit,
         timestamp=now,
         connection_mode=data.connection_mode,
+        session_id=data.session_id,
+        patient_id=data.patient_id,
     )
 
 
@@ -60,28 +60,37 @@ async def store_reading(
 async def get_readings(
     current_user: dict = Depends(get_current_user),
     device_id: Optional[str] = Query(None),
-    limit: int = Query(50, ge=1, le=200),
-    skip:  int = Query(0, ge=0),
+    patient_id: Optional[str] = Query(None),
+    session_id: Optional[str] = Query(None),
+    reading_type: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),   # ISO format: 2025-01-01T00:00:00
+    end_date: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=500),
+    skip: int = Query(0, ge=0),
 ):
     db = get_database()
     user_id = str(current_user["_id"])
     query: dict = {"user_id": user_id}
     if device_id:
         query["device_id"] = device_id
+    if patient_id:
+        query["patient_id"] = patient_id
+    if session_id:
+        query["session_id"] = session_id
+    if reading_type:
+        query["reading_type"] = reading_type.upper()
+    if start_date or end_date:
+        ts_filter = {}
+        if start_date:
+            ts_filter["$gte"] = datetime.fromisoformat(start_date)
+        if end_date:
+            ts_filter["$lte"] = datetime.fromisoformat(end_date)
+        query["timestamp"] = ts_filter
+
     cursor = db.readings.find(query).sort("timestamp", -1).skip(skip).limit(limit)
     result = []
     async for doc in cursor:
-        result.append(ReadingResponse(
-            id=str(doc["_id"]),
-            user_id=doc["user_id"],
-            device_id=doc["device_id"],
-            raw_value=doc["raw_value"],
-            reading_type=doc.get("reading_type"),
-            value=doc.get("value"),
-            unit=doc.get("unit"),
-            timestamp=doc["timestamp"],
-            connection_mode=doc["connection_mode"],
-        ))
+        result.append(_doc_to_response(doc))
     return result
 
 
@@ -91,3 +100,56 @@ async def count_readings(current_user: dict = Depends(get_current_user)):
     user_id = str(current_user["_id"])
     total = await db.readings.count_documents({"user_id": user_id})
     return {"count": total}
+
+
+@router.get("/summary")
+async def get_summary(
+    current_user: dict = Depends(get_current_user),
+    patient_id: Optional[str] = Query(None),
+):
+    """Get min/max/avg for each reading type — for a patient or all readings."""
+    db = get_database()
+    user_id = str(current_user["_id"])
+    match: dict = {"user_id": user_id, "value": {"$ne": None}}
+    if patient_id:
+        match["patient_id"] = patient_id
+
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": "$reading_type",
+            "min": {"$min": "$value"},
+            "max": {"$max": "$value"},
+            "avg": {"$avg": "$value"},
+            "count": {"$sum": 1},
+            "unit": {"$first": "$unit"},
+        }},
+    ]
+    cursor = db.readings.aggregate(pipeline)
+    result = {}
+    async for doc in cursor:
+        if doc["_id"]:
+            result[doc["_id"]] = {
+                "min": round(doc["min"], 2),
+                "max": round(doc["max"], 2),
+                "avg": round(doc["avg"], 2),
+                "count": doc["count"],
+                "unit": doc["unit"],
+            }
+    return result
+
+
+def _doc_to_response(doc: dict) -> ReadingResponse:
+    return ReadingResponse(
+        id=str(doc["_id"]),
+        user_id=doc["user_id"],
+        device_id=doc["device_id"],
+        raw_value=doc["raw_value"],
+        reading_type=doc.get("reading_type"),
+        value=doc.get("value"),
+        unit=doc.get("unit"),
+        timestamp=doc["timestamp"],
+        connection_mode=doc["connection_mode"],
+        session_id=doc.get("session_id"),
+        patient_id=doc.get("patient_id"),
+    )
