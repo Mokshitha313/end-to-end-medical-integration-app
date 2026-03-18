@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'bluetooth_permission_page.dart';
 import 'services/api_service.dart';
 import 'screens/history_screen.dart';
-import 'screens/sessions_screen.dart';   // ← NEW
+import 'screens/sessions_screen.dart';
+import 'screens/add_edit_patient_screen.dart';
+import 'screens/patient_detail_screen.dart';
+import 'screens/patient_history_screen.dart';
+import 'models/patient_model.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -671,7 +675,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
               const SizedBox(height: 14),
 
-              // ── Recorded Sessions ──────────────────────────────────────   ← NEW
+              // ── Recorded Sessions ──────────────────────────────────────   
               _DashboardActionCard(
                 icon: Icons.folder_special_rounded,
                 color: const Color(0xFFD63031),
@@ -696,6 +700,71 @@ class _DashboardPageState extends State<DashboardPage> {
                   MaterialPageRoute(builder: (_) => const HistoryScreen()),
                 ).then((_) => _loadStats()),
               ),
+
+              const SizedBox(height: 14),
+
+              _DashboardActionCard(
+                icon: Icons.person_add_alt_1_rounded,
+                color: const Color(0xFF6C5CE7),
+                title: 'Add Patient',
+                subtitle: 'Create new patient record',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AddEditPatientScreen(),
+                  ),
+                ).then((_) => _loadStats()),
+              ),
+
+            const SizedBox(height: 14),
+
+            _DashboardActionCard(
+              icon: Icons.person_rounded,
+              color: const Color(0xFF0D9E8A),
+              title: 'Patient Details',
+              subtitle: 'Open patient detail screen',
+              onTap: () {
+                final dummy = PatientModel(
+                  id: "1",
+                  userId: "1",
+                  name: "Test User",
+                  age: 22,
+                  gender: "Male",
+                );
+
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PatientDetailScreen(patient: dummy),
+                  ),
+                );
+              },
+            ),
+
+            const SizedBox(height: 14),
+
+            _DashboardActionCard(
+              icon: Icons.show_chart_rounded,
+              color: const Color(0xFFE8A020),
+              title: 'Patient History',
+              subtitle: 'Open patient history screen',
+              onTap: () {
+                final dummy = PatientModel(
+                  id: "1",
+                  userId: "1",
+                  name: "Test User",
+                  age: 22,
+                  gender: "Male",
+                );
+
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PatientHistoryScreen(patient: dummy),
+                  ),
+                );
+              },
+            ),
 
               const SizedBox(height: 40),
 

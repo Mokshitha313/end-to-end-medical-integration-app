@@ -45,9 +45,9 @@
 
 import 'package:flutter/foundation.dart';
 
-const bool _kIsPhysicalPhone = false;
+const bool _kIsPhysicalPhone = true;
 const bool _kIsAndroidEmulator = false;
-const String _kPhysicalDeviceIp = '10.1.100.188';
+const String _kPhysicalDeviceIp = '172.23.116.198';
 
 String get kApiBaseUrl {
   if (kIsWeb) return 'http://localhost:8000';
