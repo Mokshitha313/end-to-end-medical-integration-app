@@ -3,6 +3,7 @@ import 'bluetooth_permission_page.dart';
 import 'services/api_service.dart';
 import 'screens/history_screen.dart';
 import 'screens/sessions_screen.dart';
+import 'screens/patient_selector_screen.dart';
 import 'screens/add_edit_patient_screen.dart';
 import 'screens/patient_detail_screen.dart';
 import 'screens/patient_history_screen.dart';
@@ -681,10 +682,23 @@ class _DashboardPageState extends State<DashboardPage> {
                 color: const Color(0xFFD63031),
                 title: 'Recorded Sessions',
                 subtitle: 'View sessions recorded from START to STOP',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SessionsScreen()),
-                ).then((_) => _loadStats()),
+                onTap: () async {
+                  final patient = await Navigator.push<PatientModel>(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const PatientSelectorScreen(
+                      title: 'Select Patient for Sessions',
+                    )),
+                  );
+                  if (patient != null && mounted) {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              SessionsScreen(preSelectedPatient: patient)),
+                    ).then((_) => _loadStats());
+                  }
+                },
               ),
 
               const SizedBox(height: 14),
@@ -695,10 +709,23 @@ class _DashboardPageState extends State<DashboardPage> {
                 color: const Color(0xFF0D9E8A),
                 title: 'View Reading History',
                 subtitle: 'Browse all stored medical readings',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const HistoryScreen()),
-                ).then((_) => _loadStats()),
+                onTap: () async {
+                  final patient = await Navigator.push<PatientModel>(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const PatientSelectorScreen(
+                      title: 'Select Patient for History',
+                    )),
+                  );
+                  if (patient != null && mounted) {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              HistoryScreen(preSelectedPatient: patient)),
+                    ).then((_) => _loadStats());
+                  }
+                },
               ),
 
               const SizedBox(height: 14),
@@ -722,22 +749,23 @@ class _DashboardPageState extends State<DashboardPage> {
               icon: Icons.person_rounded,
               color: const Color(0xFF0D9E8A),
               title: 'Patient Details',
-              subtitle: 'Open patient detail screen',
-              onTap: () {
-                final dummy = PatientModel(
-                  id: "1",
-                  userId: "1",
-                  name: "Test User",
-                  age: 22,
-                  gender: "Male",
-                );
-
-                Navigator.push(
+              subtitle: 'View individual patient information',
+              onTap: () async {
+                final patient = await Navigator.push<PatientModel>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => PatientDetailScreen(patient: dummy),
-                  ),
+                      builder: (_) => const PatientSelectorScreen(
+                    title: 'Select Patient',
+                  )),
                 );
+                if (patient != null && mounted) {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PatientDetailScreen(patient: patient),
+                    ),
+                  );
+                }
               },
             ),
 
@@ -747,22 +775,23 @@ class _DashboardPageState extends State<DashboardPage> {
               icon: Icons.show_chart_rounded,
               color: const Color(0xFFE8A020),
               title: 'Patient History',
-              subtitle: 'Open patient history screen',
-              onTap: () {
-                final dummy = PatientModel(
-                  id: "1",
-                  userId: "1",
-                  name: "Test User",
-                  age: 22,
-                  gender: "Male",
-                );
-
-                Navigator.push(
+              subtitle: 'View patient analytics & trends',
+              onTap: () async {
+                final patient = await Navigator.push<PatientModel>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => PatientHistoryScreen(patient: dummy),
-                  ),
+                      builder: (_) => const PatientSelectorScreen(
+                    title: 'Select Patient',
+                  )),
                 );
+                if (patient != null && mounted) {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PatientHistoryScreen(patient: patient),
+                    ),
+                  );
+                }
               },
             ),
 

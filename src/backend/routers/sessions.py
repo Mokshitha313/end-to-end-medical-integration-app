@@ -19,16 +19,18 @@ async def start_session(
     db = get_database()
     user_id = str(current_user["_id"])
 
-    # Check if there's already an active session for this device
+    # Check if there's already an active session for this PATIENT + DEVICE combo
+    # (Allow different patients to have concurrent sessions on the same device)
     existing = await db.sessions.find_one({
         "user_id": user_id,
+        "patient_id": data.patient_id,
         "device_id": data.device_id,
         "is_active": True,
     })
     if existing:
         raise HTTPException(
             status_code=400,
-            detail="An active session already exists for this device. End it first."
+            detail=f"An active session already exists for patient {data.patient_id} on this device."
         )
 
     now = datetime.now(timezone.utc)

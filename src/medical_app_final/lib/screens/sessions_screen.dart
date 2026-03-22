@@ -2,14 +2,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
+import '../models/patient_model.dart';
+import 'patient_selector_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SessionsScreen — list all recorded sessions
+// SessionsScreen — list all recorded sessions, optionally filtered by patient
 // Place at: lib/screens/sessions_screen.dart
 // ─────────────────────────────────────────────────────────────────────────────
 
 class SessionsScreen extends StatefulWidget {
-  const SessionsScreen({super.key});
+  final PatientModel? preSelectedPatient;
+
+  const SessionsScreen({super.key, this.preSelectedPatient});
 
   @override
   State<SessionsScreen> createState() => _SessionsScreenState();
@@ -19,21 +23,39 @@ class _SessionsScreenState extends State<SessionsScreen> {
   List<Map<String, dynamic>> _sessions = [];
   bool _loading = true;
   String? _error;
+  PatientModel? _selectedPatient;
 
   @override
   void initState() {
     super.initState();
+    _selectedPatient = widget.preSelectedPatient;
     _fetchSessions();
   }
 
   Future<void> _fetchSessions() async {
     setState(() { _loading = true; _error = null; });
-    final result = await ApiService.getSessions(limit: 100);
+    final result = await ApiService.getSessions(
+      patientId: _selectedPatient?.id,
+      limit: 100,
+    );
     if (!mounted) return;
     if (result.success) {
       setState(() { _sessions = result.data ?? <Map<String, dynamic>>[]; _loading = false; });
     } else {
       setState(() { _error = result.error; _loading = false; });
+    }
+  }
+
+  Future<void> _changePatient() async {
+    final patient = await Navigator.push<PatientModel>(
+      context,
+      MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
+        title: 'Select Patient for Sessions',
+      )),
+    );
+    if (patient != null) {
+      setState(() => _selectedPatient = patient);
+      await _fetchSessions();
     }
   }
 
@@ -83,6 +105,8 @@ class _SessionsScreenState extends State<SessionsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final patientName =
+        _selectedPatient?.name ?? 'All Patients';
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
       appBar: AppBar(
@@ -106,13 +130,88 @@ class _SessionsScreenState extends State<SessionsScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? _buildError()
-              : _sessions.isEmpty
-                  ? _buildEmpty()
-                  : _buildList(),
+      body: RefreshIndicator(
+        onRefresh: _fetchSessions,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── Patient Filter Card ────────────────────────────────
+              Container(
+                margin: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                        color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4)),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.person_rounded,
+                        color: Color(0xFF1A8FD1), size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Filter by Patient',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF5E7A99),
+                                fontWeight: FontWeight.w500),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            patientName,
+                            style: const TextStyle(
+                                fontSize: 14,
+                                color: Color(0xFF0D3B66),
+                                fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _changePatient,
+                      icon: const Icon(Icons.edit_rounded, size: 16),
+                      label: const Text('Change',
+                          style: TextStyle(fontSize: 12)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1A8FD1),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── Content ────────────────────────────────────────────
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.only(top: 80),
+                  child: CircularProgressIndicator(),
+                )
+              else if (_error != null)
+                _buildError()
+              else if (_sessions.isEmpty)
+                _buildEmpty()
+              else
+                _buildList(),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

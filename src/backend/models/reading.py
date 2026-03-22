@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, validator
+from typing import Optional, List
 from datetime import datetime
 
 
@@ -12,6 +12,14 @@ class ReadingCreate(BaseModel):
     connection_mode: str = "BLE"
     session_id: Optional[str] = None
     patient_id: Optional[str] = None
+    audio_data: Optional[str] = None  # Base64 encoded audio payload
+    signal_points: Optional[List[float]] = None  # pre-computed waveform points for visualization
+
+    @validator("connection_mode")
+    def validate_connection_mode(cls, v):
+        if v.upper() not in {"BLE", "WIFI"}:
+            raise ValueError("connection_mode must be BLE or WIFI")
+        return v.upper()
 
 
 class ReadingResponse(BaseModel):
@@ -26,3 +34,5 @@ class ReadingResponse(BaseModel):
     connection_mode: str
     session_id: Optional[str] = None
     patient_id: Optional[str] = None
+    audio_data: Optional[str] = None
+    signal_points: Optional[List[float]] = None

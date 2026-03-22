@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
+import '../models/patient_model.dart';
+import 'patient_selector_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // History Screen — Retrieve & display stored medical readings from backend
 // ─────────────────────────────────────────────────────────────────────────────
 
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  final PatientModel? preSelectedPatient;
+
+  const HistoryScreen({super.key, this.preSelectedPatient});
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -18,6 +22,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   List<Map<String, dynamic>> _readings = [];
   bool _loading = true;
   String? _error;
+  PatientModel? _selectedPatient;
 
   // Filter
   String? _filterType;   // null = all types
@@ -54,6 +59,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   @override
   void initState() {
     super.initState();
+    _selectedPatient = widget.preSelectedPatient;
     _tabCtrl = TabController(length: 2, vsync: this);
     _fetchReadings();
   }
@@ -66,7 +72,10 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   Future<void> _fetchReadings() async {
     setState(() { _loading = true; _error = null; });
-    final result = await ApiService.getReadings(limit: 200);
+    final result = await ApiService.getReadings(
+      patientId: _selectedPatient?.id,
+      limit: 200,
+    );
     if (!mounted) return;
     if (result.success) {
       setState(() { _readings = result.data ?? <Map<String, dynamic>>[]; _loading = false; });
@@ -75,10 +84,24 @@ class _HistoryScreenState extends State<HistoryScreen>
     }
   }
 
+  Future<void> _changePatient() async {
+    final patient = await Navigator.push<PatientModel>(
+      context,
+      MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
+        title: 'Select Patient for History',
+      )),
+    );
+    if (patient != null) {
+      setState(() => _selectedPatient = patient);
+      await _fetchReadings();
+    }
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    final patientName = _selectedPatient?.name ?? 'All Patients';
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
       appBar: AppBar(
@@ -112,21 +135,123 @@ class _HistoryScreenState extends State<HistoryScreen>
           ],
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? _buildError()
-              : Column(
-                  children: [
-                    _buildFilters(),
-                    Expanded(
-                      child: TabBarView(
-                        controller: _tabCtrl,
-                        children: [_buildList(), _buildChart()],
-                      ),
+      body: RefreshIndicator(
+        onRefresh: _fetchReadings,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? _buildError()
+                : SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // ── Patient Filter Card ────────────────────────────────
+                        Container(
+                          margin: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [
+                              BoxShadow(
+                                  color:
+                                      const Color(0xFF1A8FD1).withOpacity(0.08),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4)),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.person_rounded,
+                                  color: Color(0xFF1A8FD1), size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Filter by Patient',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF5E7A99),
+                                          fontWeight: FontWeight.w500),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      patientName,
+                                      style: const TextStyle(
+                                          fontSize: 14,
+                                          color: Color(0xFF0D3B66),
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ElevatedButton.icon(
+                                onPressed: _changePatient,
+                                icon: const Icon(Icons.edit_rounded, size: 16),
+                                label: const Text('Change',
+                                    style: TextStyle(fontSize: 12)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1A8FD1),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        // ── Tab Content ────────────────────────────────────
+                        if (_readings.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(32.0),
+                            child: Center(
+                              child: Column(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.center,
+                                children: [
+                                  const Icon(Icons.description_rounded,
+                                      size: 80,
+                                      color: Color(0xFFDDE4EB)),
+                                  const SizedBox(height: 20),
+                                  const Text('No readings yet',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          color: Color(0xFF5E7A99))),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                      'Start a session to record medical data',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Color(0xFF8FA3BC))),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          SizedBox(
+                            height:
+                                MediaQuery.of(context).size.height - 300,
+                            child: TabBarView(
+                              controller: _tabCtrl,
+                              children: [
+                                _buildList(),
+                                _buildChart(),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+      ),
     );
   }
 

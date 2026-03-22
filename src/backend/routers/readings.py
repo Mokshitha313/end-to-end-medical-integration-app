@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, List
 from bson import ObjectId
 from bson.errors import InvalidId
 
@@ -9,6 +9,8 @@ from models.reading import ReadingCreate, ReadingResponse
 from routers.auth import get_current_user
 
 router = APIRouter(prefix="/api/readings", tags=["readings"])
+
+active_reading_connections: List[WebSocket] = []
 
 
 @router.post("", response_model=ReadingResponse, status_code=201)
@@ -19,6 +21,16 @@ async def store_reading(
     db = get_database()
     user_id = str(current_user["_id"])
     now = datetime.now(timezone.utc)
+
+    # Device must be registered first
+    device_doc = await db.devices.find_one({"user_id": user_id, "device_id": data.device_id})
+    if not device_doc:
+        raise HTTPException(status_code=404, detail="Device not registered")
+
+    if device_doc.get("connection_type", "BLE").upper() != data.connection_mode.upper():
+        # allow BLE/WIFI to be updated later, but warn mismatch
+        if data.connection_mode.upper() not in {"BLE", "WIFI"}:
+            raise HTTPException(status_code=400, detail="connection_mode must be BLE or WIFI")
 
     session_doc = None
     session_oid = None
@@ -35,9 +47,9 @@ async def store_reading(
             raise HTTPException(status_code=404, detail="Session not found")
 
         session_patient_id = session_doc.get("patient_id")
-        if not resolved_patient_id:
+        if not resolved_patient_id and session_patient_id:
             resolved_patient_id = session_patient_id
-        elif session_patient_id and resolved_patient_id != session_patient_id:
+        elif session_patient_id and resolved_patient_id and resolved_patient_id != session_patient_id:
             raise HTTPException(
                 status_code=400,
                 detail="patient_id does not match the selected session",
@@ -47,6 +59,13 @@ async def store_reading(
             raise HTTPException(
                 status_code=400,
                 detail="device_id does not match the selected session",
+            )
+
+        # ensure session is pinned to patient if not set
+        if not session_patient_id and resolved_patient_id:
+            await db.sessions.update_one(
+                {"_id": session_oid},
+                {"$set": {"patient_id": resolved_patient_id}},
             )
 
     if not resolved_patient_id:
@@ -64,17 +83,24 @@ async def store_reading(
     if not patient_doc:
         raise HTTPException(status_code=404, detail="Patient not found")
 
+    # Keep the same reading_type naming for analytics
+    reading_type = data.reading_type.upper() if data.reading_type else None
+    if not reading_type and data.audio_data:
+        reading_type = "AUDIO"
+
     doc = {
         "user_id": user_id,
         "device_id": data.device_id,
         "raw_value": data.raw_value,
-        "reading_type": data.reading_type,
+        "reading_type": reading_type,
         "value": data.value,
         "unit": data.unit,
         "timestamp": now,
-        "connection_mode": data.connection_mode,
+        "connection_mode": data.connection_mode.upper(),
         "session_id": data.session_id,
         "patient_id": resolved_patient_id,
+        "audio_data": data.audio_data,
+        "signal_points": data.signal_points,
     }
 
     result = await db.readings.insert_one(doc)
@@ -86,19 +112,30 @@ async def store_reading(
             {"$inc": {"reading_count": 1}},
         )
 
-    return ReadingResponse(
+    reading_response = ReadingResponse(
         id=str(result.inserted_id),
         user_id=user_id,
         device_id=data.device_id,
         raw_value=data.raw_value,
-        reading_type=data.reading_type,
+        reading_type=reading_type,
         value=data.value,
         unit=data.unit,
         timestamp=now,
-        connection_mode=data.connection_mode,
+        connection_mode=data.connection_mode.upper(),
         session_id=data.session_id,
         patient_id=resolved_patient_id,
+        audio_data=data.audio_data,
+        signal_points=data.signal_points,
     )
+
+    # stream update to live WS subscribers
+    for conn in list(active_reading_connections):
+        try:
+            await conn.send_json({"event": "new_reading", "reading": reading_response.dict()})
+        except Exception:
+            active_reading_connections.remove(conn)
+
+    return reading_response
 
 
 @router.get("", response_model=list[ReadingResponse])
@@ -153,6 +190,51 @@ async def count_readings(
     return {"count": total}
 
 
+@router.websocket("/ws")
+async def stream_readings_ws(websocket: WebSocket):
+    await websocket.accept()
+    active_reading_connections.append(websocket)
+    try:
+        while True:
+            payload = await websocket.receive_json()
+            try:
+                reading_payload = ReadingCreate(**payload)
+            except Exception as e:
+                await websocket.send_json({"event": "error", "detail": str(e)})
+                continue
+
+            # send live stream message to connected clients
+            broadcast_payload = {
+                "event": "live_reading",
+                "reading": {
+                    "device_id": reading_payload.device_id,
+                    "raw_value": reading_payload.raw_value,
+                    "reading_type": reading_payload.reading_type,
+                    "value": reading_payload.value,
+                    "unit": reading_payload.unit,
+                    "connection_mode": reading_payload.connection_mode,
+                    "session_id": reading_payload.session_id,
+                    "patient_id": reading_payload.patient_id,
+                    "audio_data": reading_payload.audio_data,
+                    "signal_points": reading_payload.signal_points,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            }
+
+            for conn in list(active_reading_connections):
+                try:
+                    await conn.send_json(broadcast_payload)
+                except Exception:
+                    active_reading_connections.remove(conn)
+
+            await websocket.send_json({"event": "accepted", "reading": reading_payload.dict()})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if websocket in active_reading_connections:
+            active_reading_connections.remove(websocket)
+
+
 @router.get("/summary")
 async def get_summary(
     current_user: dict = Depends(get_current_user),
@@ -203,4 +285,6 @@ def _doc_to_response(doc: dict) -> ReadingResponse:
         connection_mode=doc["connection_mode"],
         session_id=doc.get("session_id"),
         patient_id=doc.get("patient_id"),
+        audio_data=doc.get("audio_data"),
+        signal_points=doc.get("signal_points"),
     )
