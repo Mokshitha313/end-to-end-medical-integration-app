@@ -255,7 +255,7 @@ class ApiService {
   static Future<ApiResult<Map<String, dynamic>>> storeReading({
     required String deviceId, required String rawValue,
     String? readingType, double? value, String? unit,
-    String connectionMode = 'BLE', String? sessionId, required String patientId,
+    String connectionMode = 'BLE', String? sessionId, String? patientId,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {

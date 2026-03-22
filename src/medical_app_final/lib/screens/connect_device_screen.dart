@@ -7,22 +7,12 @@ import '../services/api_service.dart';
 import 'chat_screen.dart';
 import 'live_data_screen.dart';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Part 4 – Select & Connect to ESP32
-// ─────────────────────────────────────────────────────────────────────────────
-
 enum _ConnectionStatus {
-  idle,
-  connecting,
-  discovering,
-  connected,
-  failed,
-  disconnected
+  idle, connecting, discovering, connected, failed, disconnected
 }
 
 class ConnectDeviceScreen extends StatefulWidget {
   final BluetoothDeviceModel device;
-
   const ConnectDeviceScreen({super.key, required this.device});
 
   @override
@@ -33,12 +23,9 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     with SingleTickerProviderStateMixin {
   _ConnectionStatus _status = _ConnectionStatus.idle;
   String _statusMessage = 'Tap "Connect" to start';
-
   List<BluetoothService> _services = [];
   String? _errorMessage;
-
   StreamSubscription<BluetoothConnectionState>? _connSubscription;
-
   late AnimationController _pulseCtrl;
   late Animation<double> _pulseAnim;
 
@@ -46,18 +33,13 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
   void initState() {
     super.initState();
     _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
+        vsync: this, duration: const Duration(milliseconds: 900))
+      ..repeat(reverse: true);
     _pulseAnim = Tween<double>(begin: 0.95, end: 1.05).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
-    );
+        CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
-    // Listen to connection state changes from the BLE device
-    _connSubscription = widget.device.bleDevice.connectionState
-        .listen(_onConnectionStateChange);
-
-    // Auto-attempt connection immediately
+    _connSubscription =
+        widget.device.bleDevice.connectionState.listen(_onConnectionStateChange);
     WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
   }
 
@@ -67,8 +49,6 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     _connSubscription?.cancel();
     super.dispose();
   }
-
-  // ─── BLE helpers ────────────────────────────────────────────────────────────
 
   void _onConnectionStateChange(BluetoothConnectionState state) {
     if (!mounted) return;
@@ -88,21 +68,14 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       _errorMessage = null;
       _services = [];
     });
-
     try {
-      await widget.device.bleDevice.connect(
-        timeout: const Duration(seconds: 15),
-        autoConnect: false,
-      );
-
-      // Discover services
+      await widget.device.bleDevice
+          .connect(timeout: const Duration(seconds: 15), autoConnect: false);
       setState(() {
         _status = _ConnectionStatus.discovering;
         _statusMessage = 'Discovering services…';
       });
-
       final services = await widget.device.bleDevice.discoverServices();
-
       if (!mounted) return;
       setState(() {
         _services = services;
@@ -120,9 +93,45 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
   }
 
   Future<void> _disconnect() async {
-    try {
-      await widget.device.bleDevice.disconnect();
-    } catch (_) {}
+    try { await widget.device.bleDevice.disconnect(); } catch (_) {}
+  }
+
+  // ── Patient picker → Live Monitor ────────────────────────────────────────
+  Future<void> _openLiveMonitor() async {
+    // Show loading while fetching patients
+    if (!mounted) return;
+
+    final result = await ApiService.getPatients();
+    if (!mounted) return;
+
+    List<PatientModel> patients = [];
+    if (result.success && result.data != null) {
+      patients = (result.data as List)
+          .map((j) => PatientModel.fromJson(j as Map<String, dynamic>))
+          .toList();
+    }
+
+    // Show patient picker bottom sheet
+    if (!mounted) return;
+    final selected = await showModalBottomSheet<PatientModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _PatientPickerSheet(patients: patients),
+    );
+
+    if (!mounted) return;
+
+    // Navigate regardless — if no patient selected, data saves without patient link
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LiveDataScreen(
+          device: widget.device,
+          patient: selected,   // null if user skipped
+        ),
+      ),
+    );
   }
 
   void _openChat() {
@@ -137,141 +146,23 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     );
   }
 
-  Future<void> _openLiveMonitor() async {
-    final patientsResult = await ApiService.getPatients();
-    if (!mounted) return;
-
-    if (!patientsResult.success) {
-      _showSnack(
-        patientsResult.error ?? 'Failed to load patients. Please try again.',
-        isError: true,
-      );
-      return;
-    }
-
-    final patients = (patientsResult.data ?? const <dynamic>[])
-        .whereType<Map>()
-        .map((row) => PatientModel.fromJson(Map<String, dynamic>.from(row)))
-        .where((patient) => patient.id.isNotEmpty)
-        .toList();
-
-    if (patients.isEmpty) {
-      _showSnack('Add at least one patient before starting live monitoring.', isError: true);
-      return;
-    }
-
-    final selectedPatient = await _pickPatient(patients);
-    if (!mounted || selectedPatient == null) return;
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => LiveDataScreen(device: widget.device, patient: selectedPatient),
-      ),
-    );
-  }
-
-  Future<PatientModel?> _pickPatient(List<PatientModel> patients) async {
-    return showModalBottomSheet<PatientModel>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Select Patient',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'All live readings will be assigned to this patient.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: patients.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final patient = patients[i];
-                      return ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                        leading: CircleAvatar(
-                          backgroundColor: const Color(0xFF1A8FD1).withOpacity(0.12),
-                          child: Text(
-                            patient.initials,
-                            style: const TextStyle(
-                              color: Color(0xFF1A8FD1),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        title: Text(patient.name),
-                        subtitle: Text('${patient.age} years • ${patient.gender}'),
-                        onTap: () => Navigator.pop(sheetContext, patient),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showSnack(String msg, {required bool isError}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  // ─── UI helpers ─────────────────────────────────────────────────────────────
-
   Color get _statusColor {
     switch (_status) {
-      case _ConnectionStatus.connected:
-        return const Color(0xFF0D9E8A);
+      case _ConnectionStatus.connected:    return const Color(0xFF0D9E8A);
       case _ConnectionStatus.failed:
-      case _ConnectionStatus.disconnected:
-        return const Color(0xFFD63031);
+      case _ConnectionStatus.disconnected: return const Color(0xFFD63031);
       case _ConnectionStatus.connecting:
-      case _ConnectionStatus.discovering:
-        return const Color(0xFF1A8FD1);
-      default:
-        return Colors.grey;
+      case _ConnectionStatus.discovering:  return const Color(0xFF1A8FD1);
+      default:                             return Colors.grey;
     }
   }
 
   IconData get _statusIcon {
     switch (_status) {
-      case _ConnectionStatus.connected:
-        return Icons.check_circle_rounded;
-      case _ConnectionStatus.failed:
-        return Icons.cancel_rounded;
-      case _ConnectionStatus.disconnected:
-        return Icons.bluetooth_disabled_rounded;
-      case _ConnectionStatus.connecting:
-      case _ConnectionStatus.discovering:
-        return Icons.bluetooth_searching_rounded;
-      default:
-        return Icons.bluetooth_rounded;
+      case _ConnectionStatus.connected:    return Icons.check_circle_rounded;
+      case _ConnectionStatus.failed:       return Icons.cancel_rounded;
+      case _ConnectionStatus.disconnected: return Icons.bluetooth_disabled_rounded;
+      default:                             return Icons.bluetooth_searching_rounded;
     }
   }
 
@@ -279,7 +170,16 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       _status == _ConnectionStatus.connecting ||
       _status == _ConnectionStatus.discovering;
 
-  // ─── Build ──────────────────────────────────────────────────────────────────
+  String get _connectionLabel {
+    switch (_status) {
+      case _ConnectionStatus.connecting:   return 'Connecting…';
+      case _ConnectionStatus.discovering:  return 'Discovering Services…';
+      case _ConnectionStatus.connected:    return 'Connected';
+      case _ConnectionStatus.failed:       return 'Failed';
+      case _ConnectionStatus.disconnected: return 'Disconnected';
+      default:                             return 'Ready';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -311,29 +211,22 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
               );
               if (disconnect == true) {
                 await _disconnect();
-                if (mounted) {
-                  // ignore: use_build_context_synchronously
-                  Navigator.pop(context);
-                }
+                if (mounted) Navigator.pop(context);
               }
             } else {
               Navigator.pop(context);
             }
           },
         ),
-        title: const Row(
-          children: [
-            Icon(Icons.memory, color: Colors.white, size: 22),
-            SizedBox(width: 10),
-            Text(
-              'Connect ESP32',
+        title: const Row(children: [
+          Icon(Icons.memory, color: Colors.white, size: 22),
+          SizedBox(width: 10),
+          Text('Connect ESP32',
               style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.bold,
-                  fontSize: 18),
-            ),
-          ],
-        ),
+                  fontSize: 18)),
+        ]),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -357,8 +250,6 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     );
   }
 
-  // ── Device info card ──────────────────────────────────────────────────────
-
   Widget _buildDeviceCard() {
     return Container(
       padding: const EdgeInsets.all(20),
@@ -366,65 +257,41 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1A8FD1).withOpacity(0.1),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
+          BoxShadow(color: const Color(0xFF1A8FD1).withOpacity(0.1),
+              blurRadius: 12, offset: const Offset(0, 4))
         ],
       ),
-      child: Row(
-        children: [
-          ScaleTransition(
-            scale: _isBusy ? _pulseAnim : const AlwaysStoppedAnimation(1.0),
-            child: Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
+      child: Row(children: [
+        ScaleTransition(
+          scale: _isBusy ? _pulseAnim : const AlwaysStoppedAnimation(1.0),
+          child: Container(
+            width: 64, height: 64,
+            decoration: BoxDecoration(
                 color: _statusColor.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(Icons.memory, color: _statusColor, size: 34),
-            ),
+                borderRadius: BorderRadius.circular(16)),
+            child: Icon(Icons.memory, color: _statusColor, size: 34),
           ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.device.name,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0D3B66),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.device.id,
-                  style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(Icons.signal_cellular_alt,
-                        size: 14, color: _signalColor(widget.device.rssi)),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${widget.device.rssi} dBm · ${widget.device.signalStrength}',
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: _signalColor(widget.device.rssi),
-                          fontWeight: FontWeight.w500),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(width: 16),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.device.name,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold,
+                  color: Color(0xFF0D3B66))),
+          const SizedBox(height: 4),
+          Text(widget.device.id,
+              style: TextStyle(fontSize: 11, color: Colors.grey[500])),
+          const SizedBox(height: 8),
+          Row(children: [
+            Icon(Icons.signal_cellular_alt, size: 14,
+                color: _signalColor(widget.device.rssi)),
+            const SizedBox(width: 4),
+            Text('${widget.device.rssi} dBm · ${widget.device.signalStrength}',
+                style: TextStyle(fontSize: 12,
+                    color: _signalColor(widget.device.rssi),
+                    fontWeight: FontWeight.w500)),
+          ]),
+        ])),
+      ]),
     );
   }
 
@@ -435,8 +302,6 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     return const Color(0xFFD63001);
   }
 
-  // ── Status card ───────────────────────────────────────────────────────────
-
   Widget _buildStatusCard() {
     return Container(
       padding: const EdgeInsets.all(20),
@@ -445,73 +310,33 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: _statusColor.withOpacity(0.3)),
       ),
-      child: Row(
-        children: [
-          if (_isBusy)
-            SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(
+      child: Row(children: [
+        if (_isBusy)
+          SizedBox(
+            width: 24, height: 24,
+            child: CircularProgressIndicator(
                 strokeWidth: 2.5,
-                valueColor: AlwaysStoppedAnimation<Color>(_statusColor),
-              ),
-            )
-          else
-            Icon(_statusIcon, color: _statusColor, size: 26),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _connectionLabel,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: _statusColor,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  _statusMessage,
-                  style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-                ),
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _errorMessage!,
-                    style:
-                        const TextStyle(fontSize: 11, color: Color(0xFFD63031)),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+                valueColor: AlwaysStoppedAnimation<Color>(_statusColor)))
+        else
+          Icon(_statusIcon, color: _statusColor, size: 26),
+        const SizedBox(width: 14),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_connectionLabel,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                  color: _statusColor)),
+          const SizedBox(height: 3),
+          Text(_statusMessage,
+              style: TextStyle(fontSize: 13, color: Colors.grey[600])),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 6),
+            Text(_errorMessage!,
+                style: const TextStyle(fontSize: 11, color: Color(0xFFD63031)),
+                maxLines: 3, overflow: TextOverflow.ellipsis),
+          ],
+        ])),
+      ]),
     );
   }
-
-  String get _connectionLabel {
-    switch (_status) {
-      case _ConnectionStatus.connecting:
-        return 'Connecting…';
-      case _ConnectionStatus.discovering:
-        return 'Discovering Services…';
-      case _ConnectionStatus.connected:
-        return 'Connected';
-      case _ConnectionStatus.failed:
-        return 'Failed';
-      case _ConnectionStatus.disconnected:
-        return 'Disconnected';
-      default:
-        return 'Ready';
-    }
-  }
-
-  // ── Services card ─────────────────────────────────────────────────────────
 
   Widget _buildServicesCard() {
     return Container(
@@ -520,35 +345,24 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1A8FD1).withOpacity(0.08),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
+          BoxShadow(color: const Color(0xFF1A8FD1).withOpacity(0.08),
+              blurRadius: 10, offset: const Offset(0, 3))
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.settings_input_component_rounded,
-                  color: Color(0xFF1A8FD1), size: 20),
-              const SizedBox(width: 8),
-              Text(
-                '${_services.length} BLE Service${_services.length != 1 ? 's' : ''} Discovered',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF0D3B66),
-                ),
-              ),
-            ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.settings_input_component_rounded,
+              color: Color(0xFF1A8FD1), size: 20),
+          const SizedBox(width: 8),
+          Text(
+            '${_services.length} BLE Service${_services.length != 1 ? 's' : ''} Discovered',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold,
+                color: Color(0xFF0D3B66)),
           ),
-          const SizedBox(height: 14),
-          ..._services.map((svc) => _buildServiceTile(svc)),
-        ],
-      ),
+        ]),
+        const SizedBox(height: 14),
+        ..._services.map((svc) => _buildServiceTile(svc)),
+      ]),
     );
   }
 
@@ -569,54 +383,38 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
               : Colors.grey.withOpacity(0.2),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isUart ? Icons.chat_bubble_rounded : Icons.widgets_rounded,
-                size: 16,
-                color: isUart ? const Color(0xFF0D9E8A) : Colors.grey[500],
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  isUart ? 'UART Service (ESP32 Chat)' : 'Service',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: isUart ? const Color(0xFF0D9E8A) : Colors.grey[700],
-                  ),
-                ),
-              ),
-              if (isUart)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9E8A).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text('NUS',
-                      style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0D9E8A))),
-                ),
-            ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(isUart ? Icons.chat_bubble_rounded : Icons.widgets_rounded,
+              size: 16,
+              color: isUart ? const Color(0xFF0D9E8A) : Colors.grey[500]),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              isUart ? 'UART Service (NUS)' : 'Service',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
+                  color: isUart ? const Color(0xFF0D9E8A) : Colors.grey[700]),
+            ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            uuidShort,
-            style: TextStyle(fontSize: 10, color: Colors.grey[400]),
-          ),
-          if (svc.characteristics.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            ...svc.characteristics.map((c) => _buildCharTile(c)),
-          ],
+          if (isUart)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                  color: const Color(0xFF0D9E8A).withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8)),
+              child: const Text('NUS',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold,
+                      color: Color(0xFF0D9E8A))),
+            ),
+        ]),
+        const SizedBox(height: 4),
+        Text(uuidShort,
+            style: TextStyle(fontSize: 10, color: Colors.grey[400])),
+        if (svc.characteristics.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          ...svc.characteristics.map((c) => _buildCharTile(c)),
         ],
-      ),
+      ]),
     );
   }
 
@@ -627,108 +425,74 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     if (c.properties.notify) props.add('NOTIFY');
     if (c.properties.indicate) props.add('INDICATE');
     if (c.properties.writeWithoutResponse) props.add('WRITE-NR');
-
     return Padding(
       padding: const EdgeInsets.only(top: 5, left: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.arrow_right_rounded, size: 14, color: Colors.grey),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.characteristicUuid.toString().toUpperCase(),
-                  style: TextStyle(fontSize: 10, color: Colors.grey[500]),
-                ),
-                if (props.isNotEmpty)
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 2,
-                    children: props
-                        .map((p) => Container(
-                              margin: const EdgeInsets.only(top: 3),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1A8FD1).withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                p,
-                                style: const TextStyle(
-                                    fontSize: 9,
-                                    color: Color(0xFF1A8FD1),
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ))
-                        .toList(),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.arrow_right_rounded, size: 14, color: Colors.grey),
+        const SizedBox(width: 4),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(c.characteristicUuid.toString().toUpperCase(),
+              style: TextStyle(fontSize: 10, color: Colors.grey[500])),
+          if (props.isNotEmpty)
+            Wrap(spacing: 4, runSpacing: 2, children: props.map((p) =>
+              Container(
+                margin: const EdgeInsets.only(top: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                    color: const Color(0xFF1A8FD1).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(4)),
+                child: Text(p, style: const TextStyle(
+                    fontSize: 9, color: Color(0xFF1A8FD1),
+                    fontWeight: FontWeight.w600)),
+              )).toList()),
+        ])),
+      ]),
     );
   }
 
-  // ── Action buttons ────────────────────────────────────────────────────────
-
   Widget _buildActionButtons() {
     if (_status == _ConnectionStatus.connected) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ElevatedButton.icon(
-            onPressed: _openLiveMonitor,
-            icon: const Icon(Icons.monitor_heart_rounded),
-            label: const Text('LIVE MONITOR',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1A8FD1),
-              foregroundColor: Colors.white,
-              minimumSize: const Size(double.infinity, 54),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-              elevation: 3,
-            ),
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ElevatedButton.icon(
+          onPressed: _openLiveMonitor,
+          icon: const Icon(Icons.monitor_heart_rounded),
+          label: const Text('LIVE MONITOR',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF1A8FD1), foregroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 54),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            elevation: 3,
           ),
-          const SizedBox(height: 12),
-          ElevatedButton.icon(
-            onPressed: _openChat,
-            icon: const Icon(Icons.chat_rounded),
-            label: const Text('OPEN CHAT',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9E8A),
-              foregroundColor: Colors.white,
-              minimumSize: const Size(double.infinity, 54),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-              elevation: 3,
-            ),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          onPressed: _openChat,
+          icon: const Icon(Icons.chat_rounded),
+          label: const Text('OPEN CHAT',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF0D9E8A), foregroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 54),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            elevation: 3,
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _disconnect,
-            icon: const Icon(Icons.bluetooth_disabled_rounded,
-                color: Color(0xFFD63031)),
-            label: const Text('DISCONNECT',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFD63031))),
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFD63031)),
-              minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-            ),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _disconnect,
+          icon: const Icon(Icons.bluetooth_disabled_rounded,
+              color: Color(0xFFD63031)),
+          label: const Text('DISCONNECT',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+                  color: Color(0xFFD63031))),
+          style: OutlinedButton.styleFrom(
+            side: const BorderSide(color: Color(0xFFD63031)),
+            minimumSize: const Size(double.infinity, 48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
-        ],
-      );
+        ),
+      ]);
     }
 
     if (_status == _ConnectionStatus.failed ||
@@ -739,11 +503,9 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         label: const Text('RETRY',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFF1A8FD1),
-          foregroundColor: Colors.white,
+          backgroundColor: const Color(0xFF1A8FD1), foregroundColor: Colors.white,
           minimumSize: const Size(double.infinity, 54),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           elevation: 3,
         ),
       );
@@ -752,36 +514,198 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     if (_isBusy) {
       return ElevatedButton.icon(
         onPressed: null,
-        icon: const SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-        ),
+        icon: const SizedBox(width: 18, height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
         label: const Text('CONNECTING…',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         style: ElevatedButton.styleFrom(
           backgroundColor: const Color(0xFF1A8FD1).withOpacity(0.6),
           foregroundColor: Colors.white,
           minimumSize: const Size(double.infinity, 54),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           elevation: 0,
         ),
       );
     }
 
-    // idle
     return ElevatedButton.icon(
       onPressed: _connect,
       icon: const Icon(Icons.bluetooth_connected_rounded),
       label: const Text('CONNECT',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFF1A8FD1),
-        foregroundColor: Colors.white,
+        backgroundColor: const Color(0xFF1A8FD1), foregroundColor: Colors.white,
         minimumSize: const Size(double.infinity, 54),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         elevation: 3,
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Patient Picker Bottom Sheet
+// Shows list of patients — user picks one before Live Monitor opens
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _PatientPickerSheet extends StatelessWidget {
+  final List<PatientModel> patients;
+
+  const _PatientPickerSheet({required this.patients});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFFF0F6FC),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ── Handle bar ────────────────────────────────────────────────
+          Center(
+            child: Container(
+              width: 40, height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[300],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // ── Title ─────────────────────────────────────────────────────
+          const Row(children: [
+            Icon(Icons.person_search_rounded,
+                color: Color(0xFF1A8FD1), size: 22),
+            SizedBox(width: 10),
+            Text('Select Patient',
+                style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0D3B66))),
+          ]),
+          const SizedBox(height: 4),
+          const Text('Choose the patient for this recording session',
+              style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99))),
+          const SizedBox(height: 16),
+
+          // ── Patient list ──────────────────────────────────────────────
+          if (patients.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(children: [
+                Icon(Icons.person_off_rounded,
+                    size: 44, color: Colors.grey[300]),
+                const SizedBox(height: 12),
+                const Text('No patients found',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF5E7A99))),
+                const SizedBox(height: 4),
+                const Text('Add patients from the Dashboard first',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF5E7A99))),
+              ]),
+            )
+          else
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.45,
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: patients.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
+                  final p = patients[i];
+                  // Color per patient initial
+                  final colors = [
+                    const Color(0xFF1A8FD1),
+                    const Color(0xFF0D9E8A),
+                    const Color(0xFF6C5CE7),
+                    const Color(0xFFE8A020),
+                    const Color(0xFFD63031),
+                  ];
+                  final color = colors[p.name.codeUnitAt(0) % colors.length];
+
+                  return Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    elevation: 1,
+                    shadowColor: color.withOpacity(0.15),
+                    child: InkWell(
+                      onTap: () => Navigator.pop(context, p),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(children: [
+                          // Avatar
+                          CircleAvatar(
+                            radius: 24,
+                            backgroundColor: color.withOpacity(0.15),
+                            child: Text(p.initials,
+                                style: TextStyle(
+                                    color: color,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold)),
+                          ),
+                          const SizedBox(width: 14),
+                          // Info
+                          Expanded(child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p.name,
+                                  style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF0D3B66))),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${p.age} yrs  •  ${p.gender}'
+                                '${p.bloodGroup != null ? '  •  ${p.bloodGroup}' : ''}',
+                                style: TextStyle(
+                                    fontSize: 12, color: Colors.grey[500]),
+                              ),
+                            ],
+                          )),
+                          // Arrow
+                          Icon(Icons.chevron_right_rounded,
+                              color: color, size: 22),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+
+          const SizedBox(height: 14),
+
+          // ── Skip button ───────────────────────────────────────────────
+          OutlinedButton.icon(
+            onPressed: () => Navigator.pop(context, null),
+            icon: const Icon(Icons.skip_next_rounded,
+                color: Color(0xFF5E7A99), size: 18),
+            label: const Text('Skip — Record without patient',
+                style: TextStyle(
+                    color: Color(0xFF5E7A99),
+                    fontSize: 13)),
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(color: Colors.grey.withOpacity(0.3)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+          ),
+        ],
       ),
     );
   }
