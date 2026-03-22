@@ -26,7 +26,22 @@ else:
 
 headers = {'Authorization': f'Bearer {token}'}
 
-# 2. Register device
+# 2. Create patient
+print('\n=== CREATE PATIENT ===')
+r = requests.post(f'{BASE}/api/patients', json={
+    'name': 'Demo Patient',
+    'age': 32,
+    'gender': 'Male',
+    'phone': '9000000000'
+}, headers=headers)
+if r.status_code == 201:
+    patient_id = r.json()['id']
+    print('Patient created:', patient_id)
+else:
+    print('Patient create failed:', r.status_code, r.text)
+    exit(1)
+
+# 3. Register device
 print('\n=== REGISTER DEVICE ===')
 r = requests.post(f'{BASE}/api/devices', json={
     'device_id': 'AA:BB:CC:DD:EE:FF',
@@ -35,7 +50,7 @@ r = requests.post(f'{BASE}/api/devices', json={
 }, headers=headers)
 print('Device:', r.status_code, r.json())
 
-# 3. Store readings
+# 4. Store readings
 print('\n=== STORE READINGS ===')
 samples = [
     ('HR',      75.0,  'BPM'),
@@ -51,11 +66,12 @@ for i, (rtype, val, unit) in enumerate(samples):
         'reading_type': rtype,
         'value': val,
         'unit': unit,
-        'connection_mode': 'BLE'
+        'connection_mode': 'BLE',
+        'patient_id': patient_id,
     }, headers=headers)
     print('  [' + str(i+1) + '] ' + rtype + '=' + str(val) + ' -> ' + str(r.status_code))
 
-# 4. Fetch readings
+    # 5. Fetch readings
 print('\n=== FETCH READINGS ===')
 r = requests.get(f'{BASE}/api/readings?limit=10', headers=headers)
 readings = r.json()
@@ -63,7 +79,7 @@ print('Got ' + str(len(readings)) + ' readings:')
 for rd in readings[:5]:
     print('  ' + str(rd.get('reading_type')) + ' = ' + str(rd.get('value')) + ' ' + str(rd.get('unit')))
 
-# 5. Count
-r = requests.get(f'{BASE}/api/readings/count', headers=headers)
+# 6. Count
+r = requests.get(f'{BASE}/api/readings/count?patient_id={patient_id}', headers=headers)
 print('\nTotal count:', r.json())
 print('\n SUCCESS - Backend is fully working!')

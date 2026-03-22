@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from datetime import datetime, timezone
 from typing import Optional
 from bson import ObjectId
+from bson.errors import InvalidId
 
 from database import get_database
 from models.reading import ReadingCreate, ReadingResponse
@@ -19,6 +20,50 @@ async def store_reading(
     user_id = str(current_user["_id"])
     now = datetime.now(timezone.utc)
 
+    session_doc = None
+    session_oid = None
+    resolved_patient_id = data.patient_id
+
+    if data.session_id:
+        try:
+            session_oid = ObjectId(data.session_id)
+        except InvalidId:
+            raise HTTPException(status_code=400, detail="Invalid session_id")
+
+        session_doc = await db.sessions.find_one({"_id": session_oid, "user_id": user_id})
+        if not session_doc:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        session_patient_id = session_doc.get("patient_id")
+        if not resolved_patient_id:
+            resolved_patient_id = session_patient_id
+        elif session_patient_id and resolved_patient_id != session_patient_id:
+            raise HTTPException(
+                status_code=400,
+                detail="patient_id does not match the selected session",
+            )
+
+        if session_doc.get("device_id") != data.device_id:
+            raise HTTPException(
+                status_code=400,
+                detail="device_id does not match the selected session",
+            )
+
+    if not resolved_patient_id:
+        raise HTTPException(
+            status_code=400,
+            detail="patient_id is required for every reading",
+        )
+
+    try:
+        patient_oid = ObjectId(resolved_patient_id)
+    except InvalidId:
+        raise HTTPException(status_code=400, detail="Invalid patient_id")
+
+    patient_doc = await db.patients.find_one({"_id": patient_oid, "user_id": user_id})
+    if not patient_doc:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
     doc = {
         "user_id": user_id,
         "device_id": data.device_id,
@@ -29,15 +74,15 @@ async def store_reading(
         "timestamp": now,
         "connection_mode": data.connection_mode,
         "session_id": data.session_id,
-        "patient_id": data.patient_id,
+        "patient_id": resolved_patient_id,
     }
 
     result = await db.readings.insert_one(doc)
 
     # Increment session reading count if session_id provided
-    if data.session_id:
+    if session_oid is not None:
         await db.sessions.update_one(
-            {"_id": ObjectId(data.session_id)},
+            {"_id": session_oid},
             {"$inc": {"reading_count": 1}},
         )
 
@@ -52,7 +97,7 @@ async def store_reading(
         timestamp=now,
         connection_mode=data.connection_mode,
         session_id=data.session_id,
-        patient_id=data.patient_id,
+        patient_id=resolved_patient_id,
     )
 
 
@@ -95,10 +140,16 @@ async def get_readings(
 
 
 @router.get("/count")
-async def count_readings(current_user: dict = Depends(get_current_user)):
+async def count_readings(
+    current_user: dict = Depends(get_current_user),
+    patient_id: Optional[str] = Query(None),
+):
     db = get_database()
     user_id = str(current_user["_id"])
-    total = await db.readings.count_documents({"user_id": user_id})
+    query: dict = {"user_id": user_id}
+    if patient_id:
+        query["patient_id"] = patient_id
+    total = await db.readings.count_documents(query)
     return {"count": total}
 
 

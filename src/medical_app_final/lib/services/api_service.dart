@@ -255,7 +255,7 @@ class ApiService {
   static Future<ApiResult<Map<String, dynamic>>> storeReading({
     required String deviceId, required String rawValue,
     String? readingType, double? value, String? unit,
-    String connectionMode = 'BLE', String? sessionId, String? patientId,
+    String connectionMode = 'BLE', String? sessionId, required String patientId,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -265,7 +265,7 @@ class ApiService {
         if (value != null) 'value': value,
         if (unit != null) 'unit': unit,
         if (sessionId != null) 'session_id': sessionId,
-        if (patientId != null) 'patient_id': patientId,
+        'patient_id': patientId,
       };
       final res = await http.post(Uri.parse('$kApiBaseUrl/api/readings'),
           headers: _authHeaders, body: jsonEncode(body))

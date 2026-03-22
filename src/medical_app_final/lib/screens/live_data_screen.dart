@@ -218,6 +218,9 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     final def = _params[key];
     if (def != null && (value < def.warnMin || value > def.warnMax)) _showAlert(key, value, def);
 
+    final patient = widget.patient;
+    if (patient == null) return;
+
     // Save to backend — throttled 5s per param, only when session active OR no session
     final last = _lastSaved[key];
     if (last == null || now.difference(last).inSeconds >= 5) {
@@ -231,7 +234,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           unit: def?.unit,
           connectionMode: 'BLE',
           sessionId: _sessionId,
-          patientId: widget.patient?.id,
+          patientId: patient.id,
         );
         if (_sessionActive) setState(() => _sessionReadings++);
       }

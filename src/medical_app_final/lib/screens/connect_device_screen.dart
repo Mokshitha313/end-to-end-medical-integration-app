@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../models/bluetooth_device.dart';
+import '../models/patient_model.dart';
+import '../services/api_service.dart';
 import 'chat_screen.dart';
 import 'live_data_screen.dart';
 
@@ -135,11 +137,107 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     );
   }
 
-  void _openLiveMonitor() {
+  Future<void> _openLiveMonitor() async {
+    final patientsResult = await ApiService.getPatients();
+    if (!mounted) return;
+
+    if (!patientsResult.success) {
+      _showSnack(
+        patientsResult.error ?? 'Failed to load patients. Please try again.',
+        isError: true,
+      );
+      return;
+    }
+
+    final patients = (patientsResult.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((row) => PatientModel.fromJson(Map<String, dynamic>.from(row)))
+        .where((patient) => patient.id.isNotEmpty)
+        .toList();
+
+    if (patients.isEmpty) {
+      _showSnack('Add at least one patient before starting live monitoring.', isError: true);
+      return;
+    }
+
+    final selectedPatient = await _pickPatient(patients);
+    if (!mounted || selectedPatient == null) return;
+
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => LiveDataScreen(device: widget.device),
+        builder: (_) => LiveDataScreen(device: widget.device, patient: selectedPatient),
+      ),
+    );
+  }
+
+  Future<PatientModel?> _pickPatient(List<PatientModel> patients) async {
+    return showModalBottomSheet<PatientModel>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Select Patient',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'All live readings will be assigned to this patient.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: patients.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final patient = patients[i];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFF1A8FD1).withOpacity(0.12),
+                          child: Text(
+                            patient.initials,
+                            style: const TextStyle(
+                              color: Color(0xFF1A8FD1),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        title: Text(patient.name),
+                        subtitle: Text('${patient.age} years • ${patient.gender}'),
+                        onTap: () => Navigator.pop(sheetContext, patient),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showSnack(String msg, {required bool isError}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
