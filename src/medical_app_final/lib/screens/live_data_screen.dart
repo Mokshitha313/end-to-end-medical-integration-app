@@ -6,6 +6,7 @@ import 'package:fl_chart/fl_chart.dart';
 import '../models/bluetooth_device.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
+import '../services/recording_constants.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NUS UUIDs (must match ESP32 firmware)
@@ -156,6 +157,101 @@ class _Reading {
     if (value >= d.normalMin && value <= d.normalMax) return const Color(0xFF0D9E8A);
     if (value >= d.warnMin   && value <= d.warnMax)   return const Color(0xFFE8A020);
     return const Color(0xFFD63031);
+  }
+}
+
+class _RecordingAssignment {
+  final String? patientId;
+  final String sessionName;
+
+  const _RecordingAssignment({
+    required this.patientId,
+    required this.sessionName,
+  });
+}
+
+class _RecordingAssignmentSheet extends StatelessWidget {
+  final List<PatientModel> patients;
+  final String unassignedName;
+
+  const _RecordingAssignmentSheet({
+    required this.patients,
+    required this.unassignedName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFFF0F6FC),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[300],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Assign Recording',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0D3B66),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Choose a patient or save as unassigned recording.',
+            style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
+          ),
+          const SizedBox(height: 14),
+          ListTile(
+            tileColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            leading: const Icon(Icons.inventory_2_rounded, color: Color(0xFF1A8FD1)),
+            title: Text(unassignedName),
+            subtitle: const Text('Unassigned recording'),
+            onTap: () => Navigator.pop(
+              context,
+              _RecordingAssignment(
+                patientId: null,
+                sessionName: unassignedName,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (patients.isNotEmpty)
+            ...patients.map((p) => Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    tileColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    leading: const Icon(Icons.person_rounded, color: Color(0xFF0D9E8A)),
+                    title: Text(p.name),
+                    subtitle: Text('Assign to ${p.name}'),
+                    onTap: () => Navigator.pop(
+                      context,
+                      _RecordingAssignment(
+                        patientId: p.id,
+                        sessionName: 'Session ${DateTime.now().toString().substring(0, 16)}',
+                      ),
+                    ),
+                  ),
+                )),
+        ],
+      ),
+    );
   }
 }
 
@@ -398,11 +494,15 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     if (mounted) {
       setState(() {
         _latest[key] = reading;
-        _history.putIfAbsent(key, () => []).add(reading);
-        if (_history[key]!.length > _maxHistory) _history[key]!.removeAt(0);
+        // Keep recording buffer isolated to the active recording window only.
+        if (_isRecording) {
+          _history.putIfAbsent(key, () => []).add(reading);
+          if (_history[key]!.length > _maxHistory) _history[key]!.removeAt(0);
+        }
         // Auto-select first param for chart
         _chartKey ??= key;
       });
+      
     }
 
     // Abnormal alert
@@ -412,19 +512,23 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     }
 
     // Save to backend (throttle: once per 5 s per param)
-    final last = _lastSaved[key];
-    if (last == null || now.difference(last).inSeconds >= 5) {
-      _lastSaved[key] = now;
-      ApiService.storeReading(
-        deviceId:       widget.device.id,
-        rawValue:       rawLine,
-        readingType:    key,
-        value:          value,
-        unit:           def?.unit,
-        connectionMode: 'BLE',
-        sessionId:      _sessionId,          // ← link to session if recording
-        patientId:      widget.patient?.id,  // ← link to selected patient
-      );
+    // Only save if we have a sessionId (i.e., we're in a patient's session)
+    // Recordings without a sessionId are saved later when recording is finalized
+    if (_sessionId != null) {
+      final last = _lastSaved[key];
+      if (last == null || now.difference(last).inSeconds >= 5) {
+        _lastSaved[key] = now;
+        ApiService.storeReading(
+          deviceId:       widget.device.id,
+          rawValue:       rawLine,
+          readingType:    key,
+          value:          value,
+          unit:           def?.unit,
+          connectionMode: 'BLE',
+          sessionId:      _sessionId,
+          patientId:      null,
+        );
+      }
     }
   }
 
@@ -470,25 +574,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     // 1. Tell ESP32 to start streaming
     await _sendCommand('START');
 
-    // 2. Create backend session only if a patient is selected
-    String? sid;
-    if (widget.patient != null) {
-      final result = await ApiService.startSession(
-        patientId:   widget.patient!.id,
-        deviceId:    widget.device.id,
-        sessionName: 'Session ${DateTime.now().toString().substring(0, 16)}',
-      );
-      if (result.success && result.data != null) {
-        sid = (result.data as Map<String, dynamic>)['id'] as String?;
-      }
-    }
-    // If no patient selected → sid stays null → readings still save to backend
-    // but without session_id or patient_id link
-
     setState(() {
-      _sessionId    = sid;
+      _sessionId    = null;
       _isRecording  = true;
       _sessionStart = DateTime.now();
+      _history.clear();
+      _latest.clear();
       _lastSaved.clear();
     });
 
@@ -503,12 +594,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         children: [
           const Icon(Icons.fiber_manual_record, color: Colors.white, size: 14),
           const SizedBox(width: 8),
-          Text(
-            widget.patient != null
-                ? 'Recording for ${widget.patient!.name}'
-                : 'Recording started (no patient selected)',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
+          const Text('Recording started',
+              style: TextStyle(fontWeight: FontWeight.w600)),
         ],
       ),
       backgroundColor: const Color(0xFFD63031),
@@ -525,8 +612,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     // 1. Tell ESP32 to stop
     await _sendCommand('STOP');
 
-    // 2. Close backend session
-    final sid = _sessionId;
+    // 2. Reset recording state
+    final startedAt = _sessionStart;
     _recordingTimer?.cancel();
     _recordingTimer = null;
     setState(() {
@@ -535,38 +622,179 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       _sessionStart = null;
     });
 
-    if (sid != null) {
-      final result = await ApiService.endSession(sid);
-      if (!mounted) return;
-      if (result.success && result.data != null) {
-        final data     = result.data as Map<String, dynamic>;
-        final count    = data['reading_count'] ?? 0;
-        final start    = data['start_time'] as String?;
-        final end      = data['end_time']   as String?;
-        int duration   = 0;
-        if (start != null && end != null) {
-          try {
-            duration = DateTime.parse(end)
-                .difference(DateTime.parse(start))
-                .inSeconds;
-          } catch (_) {}
-        }
-        final mins = (duration ~/ 60).toString().padLeft(2, '0');
-        final secs = (duration  % 60).toString().padLeft(2, '0');
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-            'Session saved — $count readings, $mins:$secs'
-            '${widget.patient != null ? ' for ${widget.patient!.name}' : ''}',
-            style: const TextStyle(fontWeight: FontWeight.w600),
+    if (!mounted) return;
+    final shouldSave = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Save Recording?'),
+        content: const Text('Do you want to save this recording?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Do not save'),
           ),
-          backgroundColor: const Color(0xFF0D9E8A),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.all(16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          duration: const Duration(seconds: 3),
-        ));
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldSave != true) {
+      setState(() {
+        _history.clear();
+        _latest.clear();
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Recording discarded'),
+        backgroundColor: Color(0xFF5E7A99),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+
+    final assignment = widget.patient != null
+        ? _RecordingAssignment(
+            patientId: widget.patient!.id,
+            sessionName: 'Session ${DateTime.now().toString().substring(0, 16)}',
+          )
+        : await _chooseRecordingAssignment();
+    if (assignment == null) return;
+
+    final duration = startedAt == null
+        ? 0
+        : DateTime.now().difference(startedAt).inSeconds;
+
+    final startResult = await ApiService.startSession(
+      patientId: assignment.patientId,
+      deviceId: widget.device.id,
+      sessionName: assignment.sessionName,
+    );
+
+    if (!mounted) return;
+    if (!startResult.success || startResult.data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(startResult.error ?? 'Failed to save recording'),
+        backgroundColor: const Color(0xFFD63031),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+
+    final sid = (startResult.data as Map<String, dynamic>)['id'] as String?;
+    if (sid == null || sid.isEmpty) return;
+
+    // Save all collected readings with the new session ID
+    int readingsSaved = 0;
+    for (final paramKey in _history.keys) {
+      final readings = _history[paramKey] ?? [];
+      for (final reading in readings) {
+        final def = _params[paramKey];
+        final result = await ApiService.storeReading(
+          deviceId:       widget.device.id,
+          rawValue:       '${reading.value}',
+          readingType:    paramKey,
+          value:          reading.value,
+          unit:           def?.unit,
+          connectionMode: 'BLE',
+          sessionId:      sid,           // ← Link to the new session
+          patientId:      assignment.patientId,
+        );
+        if (result.success) {
+          readingsSaved++;
+        }
       }
     }
+
+    var endResult = await ApiService.endSession(
+      sid,
+      notes: 'Duration: ${duration}s',
+      durationSeconds: duration,
+    );
+
+    if (!endResult.success) {
+      await Future.delayed(const Duration(milliseconds: 400));
+      endResult = await ApiService.endSession(
+        sid,
+        notes: 'Duration: ${duration}s',
+        durationSeconds: duration,
+      );
+    }
+
+    if (!endResult.success) {
+      final err = (endResult.error ?? '').toLowerCase();
+      if (err.contains('already ended')) {
+        endResult = ApiResult.ok({
+          'id': sid,
+          'is_active': false,
+          'duration_seconds': duration,
+          'reading_count': readingsSaved,
+        });
+      }
+    }
+
+    if (!endResult.success) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('⚠️ Session finalization failed: ${endResult.error}'),
+          backgroundColor: const Color(0xFFD63031),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ));
+      }
+      return;
+    }
+
+    // Keep frontend count aligned immediately after explicit save loop.
+    if (endResult.data != null) {
+      (endResult.data as Map<String, dynamic>)['reading_count'] = readingsSaved;
+    }
+
+    if (!mounted) return;
+    final mins = (duration ~/ 60).toString().padLeft(2, '0');
+    final secs = (duration % 60).toString().padLeft(2, '0');
+    
+    // Clear collected readings for next recording
+    _history.clear();
+    _latest.clear();
+    
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        'Recording saved as ${assignment.sessionName} ($mins:$secs)',
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      backgroundColor: const Color(0xFF0D9E8A),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      duration: const Duration(seconds: 3),
+    ));
+  }
+
+  Future<_RecordingAssignment?> _chooseRecordingAssignment() async {
+    final patientResult = await ApiService.getPatients();
+    if (!mounted) return null;
+
+    final patients = patientResult.success && patientResult.data != null
+        ? (patientResult.data as List)
+            .map((j) => PatientModel.fromJson(j as Map<String, dynamic>))
+            .toList()
+        : <PatientModel>[];
+
+    // Keep this fast: avoid extra session-count API call before opening picker.
+    final unassignedLabel = 'Unassigned ${DateTime.now().toString().substring(11, 19)}';
+
+    return showModalBottomSheet<_RecordingAssignment>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _RecordingAssignmentSheet(
+        patients: patients,
+        unassignedName: unassignedLabel,
+      ),
+    );
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────────

@@ -1,33 +1,88 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'bluetooth_permission_page.dart';
 import 'services/api_service.dart';
+import 'services/device_connection_service.dart';
 import 'screens/history_screen.dart';
 import 'screens/sessions_screen.dart';
 import 'screens/patient_selector_screen.dart';
 import 'screens/add_edit_patient_screen.dart';
 import 'screens/patient_detail_screen.dart';
 import 'screens/patient_history_screen.dart';
+import 'screens/live_data_screen.dart';
+import 'screens/required_device_connection_screen.dart';
 import 'models/patient_model.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiService.init();
+  await DeviceConnectionService.instance.init();
   runApp(const MedicalApp());
 }
 
-class MedicalApp extends StatelessWidget {
+class MedicalApp extends StatefulWidget {
   const MedicalApp({super.key});
+
+  @override
+  State<MedicalApp> createState() => _MedicalAppState();
+}
+
+class _MedicalAppState extends State<MedicalApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  StreamSubscription<bool>? _connectionSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _connectionSubscription =
+      DeviceConnectionService.instance.connectionStateStream.listen((isConnected) {
+      if (!mounted || isConnected || !ApiService.isLoggedIn) return;
+
+      final nav = _navigatorKey.currentState;
+      final ctx = _navigatorKey.currentContext;
+      if (ctx == null || nav == null) return;
+
+      ScaffoldMessenger.of(ctx).showSnackBar(
+        const SnackBar(
+          content: Text('Device disconnected. Please reconnect to continue.'),
+          backgroundColor: Color(0xFFD63031),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
+        (route) => false,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _connectionSubscription?.cancel();
+    super.dispose();
+  }
+
+  Widget _resolveHome() {
+    if (!ApiService.isLoggedIn) return const AuthPage();
+    if (DeviceConnectionService.instance.isConnected) {
+      return const DashboardPage();
+    }
+    return const RequiredDeviceConnectionScreen();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'MediCare',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1A8FD1)),
         useMaterial3: true,
       ),
-      home: ApiService.isLoggedIn ? const DashboardPage() : const AuthPage(),
+      home: _resolveHome(),
     );
   }
 }
@@ -99,7 +154,7 @@ class _AuthPageState extends State<AuthPage>
       if (!mounted) return;
       if (result.success) {
         Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const DashboardPage()));
+            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()));
       } else {
         _showSnack(result.error ?? 'Login failed', isError: true);
       }
@@ -124,7 +179,7 @@ class _AuthPageState extends State<AuthPage>
         await Future.delayed(const Duration(milliseconds: 600));
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const DashboardPage()));
+            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()));
       } else {
         _showSnack(result.error ?? 'Registration failed', isError: true);
       }
@@ -487,6 +542,10 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
+  static const bool _showPatientHistoryAction = false;
+  static const bool _showRecordedSessionsAction = false;
+  static const bool _showReadingHistoryAction = false;
+
   int  _readingCount = 0;
   bool _loadingCount = true;
 
@@ -503,9 +562,53 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<void> _logout() async {
     await ApiService.logout();
+    DeviceConnectionService.instance.clearRuntimeConnection();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const AuthPage()));
+  }
+
+  Future<void> _openRecordingFromFab() async {
+    final deviceService = DeviceConnectionService.instance;
+    final connectedDevice = deviceService.connectedDevice;
+
+    if (deviceService.isConnected && connectedDevice != null) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LiveDataScreen(device: connectedDevice),
+        ),
+      ).then((_) => _loadStats());
+      return;
+    }
+
+    if (!mounted) return;
+    final shouldConnect = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Device Not Connected'),
+        content: const Text('Connect a device to start recording.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Connect Device'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldConnect == true && mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const RequiredDeviceConnectionScreen(),
+        ),
+      );
+    }
   }
 
   @override
@@ -516,6 +619,17 @@ class _DashboardPageState extends State<DashboardPage> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(right: 8, bottom: 8),
+        child: FloatingActionButton(
+          onPressed: _openRecordingFromFab,
+          backgroundColor: const Color(0xFFD63031),
+          foregroundColor: Colors.white,
+          tooltip: 'Start Recording',
+          child: const Icon(Icons.fiber_manual_record_rounded),
+        ),
+      ),
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
@@ -677,58 +791,76 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 14),
 
               // ── Recorded Sessions ──────────────────────────────────────   
-              _DashboardActionCard(
-                icon: Icons.folder_special_rounded,
-                color: const Color(0xFFD63031),
-                title: 'Recorded Sessions',
-                subtitle: 'View sessions recorded from START to STOP',
-                onTap: () async {
-                  final patient = await Navigator.push<PatientModel>(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const PatientSelectorScreen(
-                      title: 'Select Patient for Sessions',
-                    )),
-                  );
-                  if (patient != null && mounted) {
-                    await Navigator.push(
+              if (_showRecordedSessionsAction) ...[
+                _DashboardActionCard(
+                  icon: Icons.folder_special_rounded,
+                  color: const Color(0xFFD63031),
+                  title: 'Recorded Sessions',
+                  subtitle: 'View sessions recorded from START to STOP',
+                  onTap: () async {
+                    final patient = await Navigator.push<PatientModel>(
                       context,
                       MaterialPageRoute(
-                          builder: (_) =>
-                              SessionsScreen(preSelectedPatient: patient)),
-                    ).then((_) => _loadStats());
-                  }
+                          builder: (_) => const PatientSelectorScreen(
+                        title: 'Select Patient for Sessions',
+                      )),
+                    );
+                    if (patient != null && mounted) {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                SessionsScreen(preSelectedPatient: patient)),
+                      ).then((_) => _loadStats());
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+              ],
+
+              _DashboardActionCard(
+                icon: Icons.inventory_2_rounded,
+                color: const Color(0xFF0D5C8E),
+                title: 'Unassigned Recordings',
+                subtitle: 'View recordings saved without patient assignment',
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SessionsScreen(unassignedOnly: true),
+                    ),
+                  ).then((_) => _loadStats());
                 },
               ),
 
               const SizedBox(height: 14),
 
-              // ── View History ───────────────────────────────────────────
-              _DashboardActionCard(
-                icon: Icons.history_rounded,
-                color: const Color(0xFF0D9E8A),
-                title: 'View Reading History',
-                subtitle: 'Browse all stored medical readings',
-                onTap: () async {
-                  final patient = await Navigator.push<PatientModel>(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const PatientSelectorScreen(
-                      title: 'Select Patient for History',
-                    )),
-                  );
-                  if (patient != null && mounted) {
-                    await Navigator.push(
+              if (_showReadingHistoryAction) ...[
+                _DashboardActionCard(
+                  icon: Icons.history_rounded,
+                  color: const Color(0xFF0D9E8A),
+                  title: 'View Reading History',
+                  subtitle: 'Browse all stored medical readings',
+                  onTap: () async {
+                    final patient = await Navigator.push<PatientModel>(
                       context,
                       MaterialPageRoute(
-                          builder: (_) =>
-                              HistoryScreen(preSelectedPatient: patient)),
-                    ).then((_) => _loadStats());
-                  }
-                },
-              ),
-
-              const SizedBox(height: 14),
+                          builder: (_) => const PatientSelectorScreen(
+                        title: 'Select Patient for History',
+                      )),
+                    );
+                    if (patient != null && mounted) {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                HistoryScreen(preSelectedPatient: patient)),
+                      ).then((_) => _loadStats());
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+              ],
 
               _DashboardActionCard(
                 icon: Icons.person_add_alt_1_rounded,
@@ -771,29 +903,30 @@ class _DashboardPageState extends State<DashboardPage> {
 
             const SizedBox(height: 14),
 
-            _DashboardActionCard(
-              icon: Icons.show_chart_rounded,
-              color: const Color(0xFFE8A020),
-              title: 'Patient History',
-              subtitle: 'View patient analytics & trends',
-              onTap: () async {
-                final patient = await Navigator.push<PatientModel>(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const PatientSelectorScreen(
-                    title: 'Select Patient',
-                  )),
-                );
-                if (patient != null && mounted) {
-                  await Navigator.push(
+            if (_showPatientHistoryAction)
+              _DashboardActionCard(
+                icon: Icons.show_chart_rounded,
+                color: const Color(0xFFE8A020),
+                title: 'Patient History',
+                subtitle: 'View patient analytics & trends',
+                onTap: () async {
+                  final patient = await Navigator.push<PatientModel>(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => PatientHistoryScreen(patient: patient),
-                    ),
+                        builder: (_) => const PatientSelectorScreen(
+                      title: 'Select Patient',
+                    )),
                   );
-                }
-              },
-            ),
+                  if (patient != null && mounted) {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PatientHistoryScreen(patient: patient),
+                      ),
+                    );
+                  }
+                },
+              ),
 
               const SizedBox(height: 40),
 

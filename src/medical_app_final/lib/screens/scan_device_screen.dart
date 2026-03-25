@@ -5,7 +5,12 @@ import '../models/bluetooth_device.dart';
 import 'connect_device_screen.dart';
 import 'package:flutter/foundation.dart';
 class ScanDeviceScreen extends StatefulWidget {
-  const ScanDeviceScreen({super.key});
+  final bool requiredConnectionFlow;
+
+  const ScanDeviceScreen({
+    super.key,
+    this.requiredConnectionFlow = false,
+  });
 
   @override
   State<ScanDeviceScreen> createState() => _ScanDeviceScreenState();
@@ -591,6 +596,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                     MaterialPageRoute(
                       builder: (_) => ConnectDeviceScreen(
                         device: device,
+                        launchHomeOnConnect: widget.requiredConnectionFlow,
                       ),
                     ),
                   );

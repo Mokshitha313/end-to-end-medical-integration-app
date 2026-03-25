@@ -68,20 +68,16 @@ async def store_reading(
                 {"$set": {"patient_id": resolved_patient_id}},
             )
 
-    if not resolved_patient_id:
-        raise HTTPException(
-            status_code=400,
-            detail="patient_id is required for every reading",
-        )
+    # Unassigned readings are allowed. Validate patient only when provided.
+    if resolved_patient_id:
+        try:
+            patient_oid = ObjectId(resolved_patient_id)
+        except InvalidId:
+            raise HTTPException(status_code=400, detail="Invalid patient_id")
 
-    try:
-        patient_oid = ObjectId(resolved_patient_id)
-    except InvalidId:
-        raise HTTPException(status_code=400, detail="Invalid patient_id")
-
-    patient_doc = await db.patients.find_one({"_id": patient_oid, "user_id": user_id})
-    if not patient_doc:
-        raise HTTPException(status_code=404, detail="Patient not found")
+        patient_doc = await db.patients.find_one({"_id": patient_oid, "user_id": user_id})
+        if not patient_doc:
+            raise HTTPException(status_code=404, detail="Patient not found")
 
     # Keep the same reading_type naming for analytics
     reading_type = data.reading_type.upper() if data.reading_type else None

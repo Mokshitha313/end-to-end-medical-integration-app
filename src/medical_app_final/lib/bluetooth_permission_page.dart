@@ -8,7 +8,11 @@ import 'screens/scan_device_screen.dart';
 import 'main.dart' show DashboardPage;
 
 class BluetoothPermissionPage extends StatefulWidget {
-  const BluetoothPermissionPage({super.key});
+  final bool requiredConnectionFlow;
+  const BluetoothPermissionPage({
+    super.key,
+    this.requiredConnectionFlow = false,
+  });
 
   @override
   State<BluetoothPermissionPage> createState() =>
@@ -122,7 +126,9 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
     if (_allGranted && _isBluetoothOn && mounted) {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (context) => const ScanDeviceScreen(),
+          builder: (context) => ScanDeviceScreen(
+            requiredConnectionFlow: widget.requiredConnectionFlow,
+          ),
         ),
       );
     }
@@ -291,9 +297,16 @@ class _BluetoothPermissionPageState extends State<BluetoothPermissionPage>
       elevation: 0,
       // ── HOME BUTTON (replaces default back arrow) ──────────────────────────
       leading: IconButton(
-        icon: const Icon(Icons.home_rounded, color: Colors.white),
-        tooltip: 'Home',
-        onPressed: _goHome,
+        icon: Icon(
+          widget.requiredConnectionFlow
+              ? Icons.arrow_back_rounded
+              : Icons.home_rounded,
+          color: Colors.white,
+        ),
+        tooltip: widget.requiredConnectionFlow ? 'Back' : 'Home',
+        onPressed: widget.requiredConnectionFlow
+            ? () => Navigator.pop(context)
+            : _goHome,
       ),
       title: const Row(
         children: [

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
+import '../services/recording_constants.dart';
 import '../models/patient_model.dart';
 import 'patient_selector_screen.dart';
 
@@ -12,8 +13,13 @@ import 'patient_selector_screen.dart';
 
 class SessionsScreen extends StatefulWidget {
   final PatientModel? preSelectedPatient;
+  final bool unassignedOnly;
 
-  const SessionsScreen({super.key, this.preSelectedPatient});
+  const SessionsScreen({
+    super.key,
+    this.preSelectedPatient,
+    this.unassignedOnly = false,
+  });
 
   @override
   State<SessionsScreen> createState() => _SessionsScreenState();
@@ -32,15 +38,29 @@ class _SessionsScreenState extends State<SessionsScreen> {
     _fetchSessions();
   }
 
+  @override
+  void dispose() {
+    super.dispose();
+  }
+
   Future<void> _fetchSessions() async {
     setState(() { _loading = true; _error = null; });
     final result = await ApiService.getSessions(
-      patientId: _selectedPatient?.id,
+      patientId: widget.unassignedOnly ? null : _selectedPatient?.id,
       limit: 100,
     );
     if (!mounted) return;
     if (result.success) {
-      setState(() { _sessions = result.data ?? <Map<String, dynamic>>[]; _loading = false; });
+      final rows = result.data ?? <Map<String, dynamic>>[];
+      final filtered = widget.unassignedOnly
+          ? rows.where((s) {
+              final pid = s['patient_id'];
+              if (pid == null) return true;
+              final normalized = pid.toString().trim();
+              return normalized.isEmpty || normalized == kUnassignedPatientId;
+            }).toList()
+          : rows;
+      setState(() { _sessions = filtered; _loading = false; });
     } else {
       setState(() { _error = result.error; _loading = false; });
     }
@@ -88,16 +108,27 @@ class _SessionsScreenState extends State<SessionsScreen> {
       ),
     );
     if (confirmed != true) return;
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    
     final ok = await ApiService.deleteSession(sessionId);
     if (!mounted) return;
+    
     if (ok) {
       setState(() => _sessions.removeWhere((s) {
         final id = (s['id'] ?? s['session_id'])?.toString();
         return id == sessionId;
       }));
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      
+      messenger?.showSnackBar(const SnackBar(
         content: Text('Session deleted'),
         backgroundColor: Color(0xFF0D9E8A),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } else {
+      messenger?.showSnackBar(const SnackBar(
+        content: Text('Failed to delete session'),
+        backgroundColor: Color(0xFFD63031),
         behavior: SnackBarBehavior.floating,
       ));
     }
@@ -106,112 +137,127 @@ class _SessionsScreenState extends State<SessionsScreen> {
   @override
   Widget build(BuildContext context) {
     final patientName =
-        _selectedPatient?.name ?? 'All Patients';
-    return Scaffold(
-      backgroundColor: const Color(0xFFF0F6FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1A8FD1),
-        elevation: 0,
-        title: const Row(
-          children: [
-            Icon(Icons.folder_special_rounded, color: Colors.white, size: 22),
-            SizedBox(width: 10),
-            Text('Recorded Sessions',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18)),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-            onPressed: _fetchSessions,
+      widget.unassignedOnly ? 'Unassigned Recordings' : (_selectedPatient?.name ?? 'All Patients');
+    
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (_, __) {},
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF0F6FC),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF1A8FD1),
+          elevation: 0,
+          title: const Row(
+            children: [
+              Icon(Icons.folder_special_rounded, color: Colors.white, size: 22),
+              SizedBox(width: 10),
+              Text('Recorded Sessions',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18)),
+            ],
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+              onPressed: _fetchSessions,
+            ),
+        ],
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ── Patient Filter Card ────────────────────────────────
+          Container(
+            margin: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: [
+                BoxShadow(
+                    color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4)),
+              ],
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  widget.unassignedOnly ? Icons.inventory_2_rounded : Icons.person_rounded,
+                  color: const Color(0xFF1A8FD1),
+                  size: 20,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.unassignedOnly ? 'Showing' : 'Filter by Patient',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF5E7A99),
+                            fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        patientName,
+                        style: const TextStyle(
+                            fontSize: 14,
+                            color: Color(0xFF0D3B66),
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!widget.unassignedOnly)
+                  ElevatedButton.icon(
+                    onPressed: _changePatient,
+                    icon: const Icon(Icons.edit_rounded, size: 16),
+                    label: const Text('Change', style: TextStyle(fontSize: 12)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1A8FD1),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _fetchSessions,
+              child: _loading
+                  ? _buildLoadingState()
+                  : _error != null
+                      ? _buildError()
+                      : _sessions.isEmpty
+                          ? _buildEmpty()
+                          : _buildList(),
+            ),
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _fetchSessions,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // ── Patient Filter Card ────────────────────────────────
-              Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.08),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4)),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.person_rounded,
-                        color: Color(0xFF1A8FD1), size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Filter by Patient',
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF5E7A99),
-                                fontWeight: FontWeight.w500),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            patientName,
-                            style: const TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF0D3B66),
-                                fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: _changePatient,
-                      icon: const Icon(Icons.edit_rounded, size: 16),
-                      label: const Text('Change',
-                          style: TextStyle(fontSize: 12)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1A8FD1),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    ),
+    );
+  }
 
-              // ── Content ────────────────────────────────────────────
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.only(top: 80),
-                  child: CircularProgressIndicator(),
-                )
-              else if (_error != null)
-                _buildError()
-              else if (_sessions.isEmpty)
-                _buildEmpty()
-              else
-                _buildList(),
-            ],
+  Widget _buildLoadingState() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: const [
+        SizedBox(height: 120),
+        Center(
+          child: Text(
+            'Loading recordings...',
+            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -273,30 +319,35 @@ class _SessionsScreenState extends State<SessionsScreen> {
   }
 
   Widget _buildList() {
-    return RefreshIndicator(
-      onRefresh: _fetchSessions,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        itemCount: _sessions.length,
-        itemBuilder: (_, i) => _buildSessionCard(_sessions[i]),
-      ),
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: _sessions.length,
+      itemBuilder: (_, i) => _buildSessionCard(_sessions[i]),
     );
   }
 
   Widget _buildSessionCard(Map<String, dynamic> session) {
     final sessionId   = (session['id'] ?? session['session_id'])?.toString() ?? '';
     final deviceName  = (session['session_name'] ?? session['device_name'] ?? session['device_id']) as String? ?? 'Unknown';
-    final backendStatus = session['status'] as String?;
-    final active = session['is_active'] == true;
-    final status      = backendStatus ?? (active ? 'recording' : 'completed');
+    final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
+    final notes = (session['notes'] as String?) ?? '';
+    final durationFromNotes = RegExp(r'Duration:\s*(\d+)s', caseSensitive: false)
+      .firstMatch(notes)
+      ?.group(1);
+    final durationFromNotesS = durationFromNotes == null ? null : int.tryParse(durationFromNotes);
+    final durationS   =
+      (session['duration_seconds'] as num?)?.toInt() ??
+      (session['duration'] as num?)?.toInt() ??
+      durationFromNotesS;
+
+    final isRecording = false;
+    final status = 'completed';
     final count       = (session['reading_count'] as num?)?.toInt() ?? 0;
     final params      = (session['params_recorded'] as List?)?.cast<String>() ?? [];
-    final durationS   = (session['duration_seconds'] as num?)?.toInt();
     final startStr    = (session['start_time'] ?? session['started_at']) as String? ?? '';
-    final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
 
-    final isCompleted  = status == 'completed';
-    final isRecording  = status == 'recording';
+    final isCompleted  = true;
     final statusColor  = isCompleted
         ? const Color(0xFF0D9E8A)
         : isRecording
@@ -316,16 +367,24 @@ class _SessionsScreenState extends State<SessionsScreen> {
       }
     } catch (_) {}
 
-    String durationLabel = '—';
+    String durationLabel = '00:00';
     int? effectiveDurationS = durationS;
-    if (effectiveDurationS == null && startStr.isNotEmpty && endStr != null) {
+    
+    // If duration is missing or 0, try to calculate from start/end times
+    if ((effectiveDurationS == null || effectiveDurationS <= 0) && 
+        startStr.isNotEmpty && endStr != null) {
       try {
         final ds = DateTime.parse(startStr);
         final de = DateTime.parse(endStr);
-        effectiveDurationS = de.difference(ds).inSeconds;
+        final calculated = de.difference(ds).inSeconds;
+        if (calculated > 0) {
+          effectiveDurationS = calculated;
+        }
       } catch (_) {}
     }
-    if (effectiveDurationS != null) {
+    
+    // Display duration only if valid (> 0)
+    if (effectiveDurationS != null && effectiveDurationS > 0) {
       final m = (effectiveDurationS ~/ 60).toString().padLeft(2, '0');
       final s = (effectiveDurationS % 60).toString().padLeft(2, '0');
       durationLabel = '$m:$s';
@@ -847,27 +906,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                         show: true, color: color.withOpacity(0.1)),
                   ),
                 ],
-                lineTouchData: LineTouchData(
-                  touchTooltipData: LineTouchTooltipData(
-                    getTooltipItems: (spots) => spots.map((s) {
-                      final idx = s.x.toInt();
-                      String time = '';
-                      try {
-                        if (idx >= 0 && idx < times.length) {
-                          final dt = DateTime.parse(times[idx]).toLocal();
-                          time = '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}:${dt.second.toString().padLeft(2,'0')}';
-                        }
-                      } catch (_) {}
-                      return LineTooltipItem(
-                        '${s.y.toStringAsFixed(1)} $unit\n$time',
-                        TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600),
-                      );
-                    }).toList(),
-                  ),
-                ),
+                lineTouchData: const LineTouchData(enabled: false),
               ),
             ),
           ),

@@ -4,6 +4,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../models/bluetooth_device.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
+import '../services/device_connection_service.dart';
+import '../main.dart' show DashboardPage;
 import 'chat_screen.dart';
 import 'live_data_screen.dart';
 
@@ -13,7 +15,13 @@ enum _ConnectionStatus {
 
 class ConnectDeviceScreen extends StatefulWidget {
   final BluetoothDeviceModel device;
-  const ConnectDeviceScreen({super.key, required this.device});
+  final bool launchHomeOnConnect;
+
+  const ConnectDeviceScreen({
+    super.key,
+    required this.device,
+    this.launchHomeOnConnect = false,
+  });
 
   @override
   State<ConnectDeviceScreen> createState() => _ConnectDeviceScreenState();
@@ -82,6 +90,7 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         _status = _ConnectionStatus.connected;
         _statusMessage = 'Connected! ${services.length} service(s) found';
       });
+      await DeviceConnectionService.instance.registerConnectedDevice(widget.device);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -453,6 +462,27 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
   Widget _buildActionButtons() {
     if (_status == _ConnectionStatus.connected) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (widget.launchHomeOnConnect) ...[
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const DashboardPage()),
+                (route) => false,
+              );
+            },
+            icon: const Icon(Icons.home_rounded),
+            label: const Text('CONTINUE TO HOME',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9E8A),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 54),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              elevation: 3,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         ElevatedButton.icon(
           onPressed: _openLiveMonitor,
           icon: const Icon(Icons.monitor_heart_rounded),

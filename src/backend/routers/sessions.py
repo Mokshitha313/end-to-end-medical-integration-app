@@ -28,9 +28,22 @@ async def start_session(
         "is_active": True,
     })
     if existing:
-        raise HTTPException(
-            status_code=400,
-            detail=f"An active session already exists for patient {data.patient_id} on this device."
+        stale_end = datetime.now(timezone.utc)
+        stale_start = existing.get("start_time")
+        stale_duration = None
+        if stale_start:
+            stale_duration = max(0, int((stale_end - stale_start).total_seconds()))
+
+        stale_count = await db.readings.count_documents({"session_id": str(existing["_id"])})
+        await db.sessions.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {
+                "end_time": stale_end,
+                "is_active": False,
+                "reading_count": stale_count,
+                "duration_seconds": stale_duration,
+                "notes": existing.get("notes") or "Auto-closed stale active session",
+            }},
         )
 
     now = datetime.now(timezone.utc)
@@ -56,6 +69,7 @@ async def start_session(
         end_time=None,
         is_active=True,
         reading_count=0,
+        duration_seconds=None,
     )
 
 
@@ -75,6 +89,13 @@ async def end_session(
 
     now = datetime.now(timezone.utc)
     count = await db.readings.count_documents({"session_id": session_id})
+    
+    # Calculate duration in seconds
+    start_time = doc.get("start_time")
+    duration_seconds = data.duration_seconds
+    if duration_seconds is None and start_time:
+        duration_seconds = int((now - start_time).total_seconds())
+    
     await db.sessions.update_one(
         {"_id": ObjectId(session_id)},
         {"$set": {
@@ -82,6 +103,7 @@ async def end_session(
             "is_active": False,
             "notes": data.notes or doc.get("notes"),
             "reading_count": count,
+            "duration_seconds": duration_seconds,
         }},
     )
     updated = await db.sessions.find_one({"_id": ObjectId(session_id)})
@@ -144,10 +166,18 @@ async def delete_session(
 
 
 def _doc_to_response(doc: dict) -> SessionResponse:
+    # Calculate duration if end_time exists but duration_seconds is not set
+    duration_seconds = doc.get("duration_seconds")
+    if duration_seconds is None and doc.get("end_time"):
+        start_time = doc.get("start_time")
+        end_time = doc.get("end_time")
+        if start_time and end_time:
+            duration_seconds = int((end_time - start_time).total_seconds())
+    
     return SessionResponse(
         id=str(doc["_id"]),
         user_id=doc["user_id"],
-        patient_id=doc["patient_id"],
+        patient_id=doc.get("patient_id"),
         device_id=doc["device_id"],
         session_name=doc.get("session_name"),
         notes=doc.get("notes"),
@@ -155,4 +185,5 @@ def _doc_to_response(doc: dict) -> SessionResponse:
         end_time=doc.get("end_time"),
         is_active=doc.get("is_active", False),
         reading_count=doc.get("reading_count", 0),
+        duration_seconds=duration_seconds,
     )

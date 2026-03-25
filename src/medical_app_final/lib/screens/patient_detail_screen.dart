@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import '../models/patient_model.dart';
 import '../models/session_model.dart';
 import '../services/api_service.dart';
+import '../services/device_connection_service.dart';
 import 'add_edit_patient_screen.dart';
+import 'live_data_screen.dart';
 import 'patient_history_screen.dart';
+import 'required_device_connection_screen.dart';
 
 class PatientDetailScreen extends StatefulWidget {
   final PatientModel patient;
@@ -73,11 +76,72 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     }
   }
 
+  Future<void> _openRecordingFromFab() async {
+    final deviceService = DeviceConnectionService.instance;
+    final connectedDevice = deviceService.connectedDevice;
+
+    if (deviceService.isConnected && connectedDevice != null) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LiveDataScreen(
+            device: connectedDevice,
+            patient: widget.patient,
+          ),
+        ),
+      );
+      if (mounted) {
+        _loadSessions();
+        _loadReadingCount();
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    final shouldConnect = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Device Not Connected'),
+        content: const Text('Connect a device first to start recording for this patient.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Connect Device'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldConnect == true && mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const RequiredDeviceConnectionScreen(),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.patient;
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(right: 8, bottom: 8),
+        child: FloatingActionButton(
+          onPressed: _openRecordingFromFab,
+          backgroundColor: const Color(0xFFD63031),
+          foregroundColor: Colors.white,
+          tooltip: 'Start Recording',
+          child: const Icon(Icons.fiber_manual_record_rounded),
+        ),
+      ),
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
@@ -228,21 +292,22 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
   }
 
   Widget _sessionTile(SessionModel s) {
+    final isCompleted = true;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: s.isActive ? const Color(0xFF0D9E8A).withOpacity(0.06) : const Color(0xFFF0F6FC),
+        color: isCompleted ? const Color(0xFF0D9E8A).withOpacity(0.06) : const Color(0xFFF0F6FC),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: s.isActive ? const Color(0xFF0D9E8A).withOpacity(0.3) : Colors.grey.withOpacity(0.15)),
+          color: isCompleted ? const Color(0xFF0D9E8A).withOpacity(0.3) : Colors.grey.withOpacity(0.15)),
       ),
       child: Row(children: [
         Container(
           width: 8, height: 8,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: s.isActive ? const Color(0xFF0D9E8A) : Colors.grey[400],
+            color: isCompleted ? const Color(0xFF0D9E8A) : Colors.grey[400],
           ),
         ),
         const SizedBox(width: 10),
@@ -255,12 +320,12 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
-            color: (s.isActive ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.12),
+            color: (isCompleted ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.12),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(s.isActive ? 'LIVE' : 'ENDED',
+          child: Text(isCompleted ? 'COMPLETED' : 'ENDED',
               style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold,
-                  color: s.isActive ? const Color(0xFF0D9E8A) : Colors.grey[500])),
+                  color: isCompleted ? const Color(0xFF0D9E8A) : Colors.grey[500])),
         ),
       ]),
     );
