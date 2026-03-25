@@ -4,9 +4,11 @@ import '../models/session_model.dart';
 import '../services/api_service.dart';
 import '../services/device_connection_service.dart';
 import 'add_edit_patient_screen.dart';
+import 'history_screen.dart';
 import 'live_data_screen.dart';
 import 'patient_history_screen.dart';
 import 'required_device_connection_screen.dart';
+import 'sessions_screen.dart';
 
 class PatientDetailScreen extends StatefulWidget {
   final PatientModel patient;
@@ -333,6 +335,30 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
 
   Widget _buildActionButtons() {
     return Column(children: [
+      ElevatedButton.icon(
+        onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => SessionsScreen(preSelectedPatient: widget.patient))),
+        icon: const Icon(Icons.folder_special_rounded),
+        label: const Text('RECORDED SESSIONS', style: TextStyle(fontWeight: FontWeight.bold)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFD63031), foregroundColor: Colors.white,
+          minimumSize: const Size(double.infinity, 50),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      const SizedBox(height: 10),
+      ElevatedButton.icon(
+        onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => HistoryScreen(preSelectedPatient: widget.patient))),
+        icon: const Icon(Icons.history_rounded),
+        label: const Text('VIEW READING HISTORY', style: TextStyle(fontWeight: FontWeight.bold)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF0D9E8A), foregroundColor: Colors.white,
+          minimumSize: const Size(double.infinity, 50),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      const SizedBox(height: 10),
       ElevatedButton.icon(
         onPressed: () => Navigator.push(context, MaterialPageRoute(
             builder: (_) => PatientHistoryScreen(patient: widget.patient))),

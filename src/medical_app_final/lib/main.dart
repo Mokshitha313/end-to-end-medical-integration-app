@@ -66,10 +66,7 @@ class _MedicalAppState extends State<MedicalApp> {
 
   Widget _resolveHome() {
     if (!ApiService.isLoggedIn) return const AuthPage();
-    if (DeviceConnectionService.instance.isConnected) {
-      return const DashboardPage();
-    }
-    return const RequiredDeviceConnectionScreen();
+    return const DashboardPage();
   }
 
   @override
@@ -154,7 +151,7 @@ class _AuthPageState extends State<AuthPage>
       if (!mounted) return;
       if (result.success) {
         Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()));
+            MaterialPageRoute(builder: (_) => const DashboardPage()));
       } else {
         _showSnack(result.error ?? 'Login failed', isError: true);
       }
@@ -179,7 +176,7 @@ class _AuthPageState extends State<AuthPage>
         await Future.delayed(const Duration(milliseconds: 600));
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()));
+            MaterialPageRoute(builder: (_) => const DashboardPage()));
       } else {
         _showSnack(result.error ?? 'Registration failed', isError: true);
       }
@@ -542,9 +539,12 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  static const bool _showPatientHistoryAction = false;
-  static const bool _showRecordedSessionsAction = false;
-  static const bool _showReadingHistoryAction = false;
+  static const bool _showPatientHistoryAction = true;
+  static const bool _showRecordedSessionsAction = true;
+  static const bool _showReadingHistoryAction = true;
+
+  List<PatientModel> _patients = [];
+  bool _loadingPatients = true;
 
   int  _readingCount = 0;
   bool _loadingCount = true;
@@ -553,11 +553,31 @@ class _DashboardPageState extends State<DashboardPage> {
   void initState() {
     super.initState();
     _loadStats();
+    _loadPatients();
   }
 
   Future<void> _loadStats() async {
     final count = await ApiService.getReadingCount();
     if (mounted) setState(() { _readingCount = count; _loadingCount = false; });
+  }
+
+  Future<void> _loadPatients() async {
+    final result = await ApiService.getPatients();
+    if (!mounted) return;
+    if (result.success) {
+      setState(() {
+        _patients = (result.data as List? ?? [])
+            .map((p) => PatientModel.fromJson(p as Map<String, dynamic>))
+            .toList();
+        _loadingPatients = false;
+      });
+    } else {
+      setState(() => _loadingPatients = false);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    await Future.wait([_loadStats(), _loadPatients()]);
   }
 
   Future<void> _logout() async {
@@ -654,7 +674,7 @@ class _DashboardPageState extends State<DashboardPage> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadStats,
+        onRefresh: _refreshAll,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(20),
@@ -766,6 +786,210 @@ class _DashboardPageState extends State<DashboardPage> {
 
               const SizedBox(height: 28),
 
+              // ── Your Patients ────────────────────────────────────────
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'YOUR PATIENTS',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF5E7A99),
+                        letterSpacing: 1.5),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const AddEditPatientScreen(),
+                      ),
+                    ).then((_) => _refreshAll()),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Add', style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF1A8FD1),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              if (_loadingPatients)
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(20),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (_patients.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                          color: const Color(0xFF1A8FD1).withOpacity(0.06),
+                          blurRadius: 8, offset: const Offset(0, 2)),
+                    ],
+                  ),
+                  child: Column(children: [
+                    const Icon(Icons.person_add_alt_1_rounded,
+                        color: Color(0xFF5E7A99), size: 40),
+                    const SizedBox(height: 10),
+                    const Text('No patients yet',
+                        style: TextStyle(
+                            fontSize: 15, color: Color(0xFF5E7A99))),
+                    const SizedBox(height: 6),
+                    const Text('Add your first patient to get started',
+                        style: TextStyle(
+                            fontSize: 12, color: Color(0xFF5E7A99))),
+                  ]),
+                )
+              else
+                ...(_patients.map((patient) {
+                  final colors = [
+                    const Color(0xFF1A8FD1), const Color(0xFF0D9E8A),
+                    const Color(0xFF6C5CE7), const Color(0xFFE8A020),
+                  ];
+                  final color = colors[patient.name.codeUnitAt(0) % colors.length];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      elevation: 2,
+                      shadowColor: color.withOpacity(0.12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => PatientDetailScreen(patient: patient),
+                            ),
+                          );
+                          if (mounted) _refreshAll();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: color.withOpacity(0.15),
+                              child: Text(
+                                patient.initials,
+                                style: TextStyle(
+                                    color: color,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(patient.name,
+                                      style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF0D3B66))),
+                                  const SizedBox(height: 3),
+                                  Row(children: [
+                                    Text(
+                                      '${patient.age} yrs  •  ${patient.gender}',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey[500]),
+                                    ),
+                                    if (patient.bloodGroup != null) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFD63031)
+                                              .withOpacity(0.1),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(patient.bloodGroup!,
+                                            style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFFD63031))),
+                                      ),
+                                    ],
+                                  ]),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded,
+                                color: Colors.grey[400]),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList()),
+
+              // ── Unassigned Recordings (virtual patient) ────────────────
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  elevation: 2,
+                  shadowColor: const Color(0xFF0D5C8E).withOpacity(0.12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SessionsScreen(unassignedOnly: true),
+                        ),
+                      );
+                      if (mounted) _refreshAll();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(children: [
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: const Color(0xFF0D5C8E).withOpacity(0.15),
+                          child: const Icon(Icons.inventory_2_rounded,
+                              color: Color(0xFF0D5C8E), size: 20),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Unassigned Recordings',
+                                  style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF0D3B66))),
+                              const SizedBox(height: 3),
+                              Text('Recordings without a patient',
+                                  style: TextStyle(
+                                      fontSize: 12, color: Colors.grey[500])),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded,
+                            color: Colors.grey[400]),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 28),
+
               const Text(
                 'ACTIONS',
                 style: TextStyle(
@@ -785,147 +1009,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
-                ).then((_) => _loadStats()),
-              ),
-
-              const SizedBox(height: 14),
-
-              // ── Recorded Sessions ──────────────────────────────────────   
-              if (_showRecordedSessionsAction) ...[
-                _DashboardActionCard(
-                  icon: Icons.folder_special_rounded,
-                  color: const Color(0xFFD63031),
-                  title: 'Recorded Sessions',
-                  subtitle: 'View sessions recorded from START to STOP',
-                  onTap: () async {
-                    final patient = await Navigator.push<PatientModel>(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PatientSelectorScreen(
-                        title: 'Select Patient for Sessions',
-                      )),
-                    );
-                    if (patient != null && mounted) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                SessionsScreen(preSelectedPatient: patient)),
-                      ).then((_) => _loadStats());
-                    }
-                  },
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              _DashboardActionCard(
-                icon: Icons.inventory_2_rounded,
-                color: const Color(0xFF0D5C8E),
-                title: 'Unassigned Recordings',
-                subtitle: 'View recordings saved without patient assignment',
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const SessionsScreen(unassignedOnly: true),
-                    ),
-                  ).then((_) => _loadStats());
-                },
-              ),
-
-              const SizedBox(height: 14),
-
-              if (_showReadingHistoryAction) ...[
-                _DashboardActionCard(
-                  icon: Icons.history_rounded,
-                  color: const Color(0xFF0D9E8A),
-                  title: 'View Reading History',
-                  subtitle: 'Browse all stored medical readings',
-                  onTap: () async {
-                    final patient = await Navigator.push<PatientModel>(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PatientSelectorScreen(
-                        title: 'Select Patient for History',
-                      )),
-                    );
-                    if (patient != null && mounted) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                HistoryScreen(preSelectedPatient: patient)),
-                      ).then((_) => _loadStats());
-                    }
-                  },
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              _DashboardActionCard(
-                icon: Icons.person_add_alt_1_rounded,
-                color: const Color(0xFF6C5CE7),
-                title: 'Add Patient',
-                subtitle: 'Create new patient record',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const AddEditPatientScreen(),
-                  ),
-                ).then((_) => _loadStats()),
-              ),
-
-            const SizedBox(height: 14),
-
-            _DashboardActionCard(
-              icon: Icons.person_rounded,
-              color: const Color(0xFF0D9E8A),
-              title: 'Patient Details',
-              subtitle: 'View individual patient information',
-              onTap: () async {
-                final patient = await Navigator.push<PatientModel>(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const PatientSelectorScreen(
-                    title: 'Select Patient',
-                  )),
-                );
-                if (patient != null && mounted) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PatientDetailScreen(patient: patient),
-                    ),
-                  );
-                }
-              },
-            ),
-
-            const SizedBox(height: 14),
-
-            if (_showPatientHistoryAction)
-              _DashboardActionCard(
-                icon: Icons.show_chart_rounded,
-                color: const Color(0xFFE8A020),
-                title: 'Patient History',
-                subtitle: 'View patient analytics & trends',
-                onTap: () async {
-                  final patient = await Navigator.push<PatientModel>(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const PatientSelectorScreen(
-                      title: 'Select Patient',
-                    )),
-                  );
-                  if (patient != null && mounted) {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => PatientHistoryScreen(patient: patient),
-                      ),
-                    );
-                  }
-                },
+                ).then((_) => _refreshAll()),
               ),
 
               const SizedBox(height: 40),
