@@ -940,7 +940,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
                 crossAxisCount: 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: 0.82,
+                childAspectRatio: 1.1,
               ),
               itemCount: entries.length,
               itemBuilder: (_, i) => _buildReadingCard(entries[i].value),
@@ -1068,7 +1068,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     final label = def?.label ?? r.key;
     final unit  = def?.unit  ?? '';
     final icon  = def?.icon  ?? Icons.data_usage_rounded;
- 
+
     String statusText = 'OK';
     if (def != null) {
       if (r.value >= def.normalMin && r.value <= def.normalMax) {
@@ -1079,11 +1079,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         statusText = 'Alert!';
       }
     }
- 
+
+    // Mini sparkline from history
     final hist = _history[r.key] ?? [];
- 
+
     return Container(
-      padding: const EdgeInsets.all(10),          // was 14
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -1098,69 +1099,53 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,            // shrink-wrap vertically
         children: [
           Row(
             children: [
-              Icon(icon, color: color, size: 16),  // was 18
+              Icon(icon, color: color, size: 18),
               const Spacer(),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: color.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 9,                   // was 10
-                    color: color,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                child: Text(statusText,
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: color,
+                        fontWeight: FontWeight.bold)),
               ),
             ],
           ),
-          const SizedBox(height: 2),               // was 4
+          const SizedBox(height: 4),
           Text(
             r.value % 1 == 0
                 ? r.value.toInt().toString()
                 : r.value.toStringAsFixed(1),
             style: TextStyle(
-              fontSize: 24,                        // was 30
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
+                fontSize: 30, fontWeight: FontWeight.bold, color: color),
           ),
-          Text(
-            unit,
-            style: TextStyle(fontSize: 10, color: color.withOpacity(0.8)),
-          ),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,                        // was 12
-              color: Color(0xFF5E7A99),
-              fontWeight: FontWeight.w500,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          // Sparkline — uses Flexible so it fills remaining space without overflowing
+          Text(unit,
+              style: TextStyle(fontSize: 11, color: color.withOpacity(0.8))),
+          const SizedBox(height: 2),
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF5E7A99),
+                  fontWeight: FontWeight.w500)),
+          // Sparkline
           if (hist.length > 2) ...[
-            const SizedBox(height: 4),
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 20, maxHeight: 36),
-                child: _buildSparkline(hist, color),
-              ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 28,
+              child: _buildSparkline(hist, color),
             ),
           ],
         ],
       ),
     );
   }
- 
 
   Widget _buildSparkline(List<_Reading> hist, Color color) {
     final spots = <FlSpot>[];

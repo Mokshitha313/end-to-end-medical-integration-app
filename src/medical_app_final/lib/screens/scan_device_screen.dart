@@ -115,6 +115,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
           if (!_deviceIds.contains(deviceId)) {
             final device = BluetoothDeviceModel.fromScanResult(result);
 
+            // Only add ESP32/Arduino/MediCare devices — filters out all other BLE devices
             if (device.isESP32 && mounted) {
               setState(() {
                 _deviceIds.add(deviceId);
@@ -170,44 +171,38 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
-        // ── FIXED: Flexible title prevents overflow into actions ──────────
-        title: Row(
-          children: const [
-            Icon(Icons.bluetooth_searching, color: Colors.white, size: 20),
-            SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                'Find ESP32 Device',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 17,
-                ),
-                overflow: TextOverflow.ellipsis,
+        title: const Row(
+          children: [
+            Icon(Icons.bluetooth_searching, color: Colors.white, size: 22),
+            SizedBox(width: 10),
+            Text(
+              'Find ESP32 Device',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
               ),
             ),
           ],
         ),
         actions: [
-          // ── FIXED: shorter label so "BT Off" never overflows ─────────────
           Container(
-            margin: const EdgeInsets.only(right: 12, top: 10, bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            margin: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: Colors.white.withOpacity(0.2),
               borderRadius: BorderRadius.circular(20),
             ),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   _isBluetoothOn ? Icons.bluetooth : Icons.bluetooth_disabled,
                   color: Colors.white,
-                  size: 15,
+                  size: 16,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  _isBluetoothOn ? 'BT On' : 'BT Off',
+                  _isBluetoothOn ? 'Connected' : 'Disconnected',
                   style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
               ],
@@ -334,8 +329,8 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.error_outline,
-                        color: Color(0xFFD63031), size: 20),
+                    Icon(Icons.error_outline,
+                        color: const Color(0xFFD63031), size: 20),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
