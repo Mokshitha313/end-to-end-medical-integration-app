@@ -48,9 +48,13 @@ class DeviceConnectionService {
   BluetoothDeviceModel? _connectedDevice;
   StreamSubscription<BluetoothConnectionState>? _connectionSubscription;
   bool _isConnected = false;
+  // True only when disconnect is user-initiated (logout / explicit disconnect).
+  // Prevents the app-level listener from force-redirecting on transient BLE blips.
+  bool _intentionalDisconnect = false;
 
   Stream<bool> get connectionStateStream => _connectionStateController.stream;
   bool get isConnected => _isConnected;
+  bool get intentionalDisconnect => _intentionalDisconnect;
   BluetoothDeviceModel? get connectedDevice => _connectedDevice;
   List<SavedDeviceInfo> get savedDevices => List.unmodifiable(_savedDevices);
 
@@ -77,6 +81,7 @@ class DeviceConnectionService {
   }
 
   Future<void> registerConnectedDevice(BluetoothDeviceModel device) async {
+    _intentionalDisconnect = false; // fresh connection — clear the flag
     _connectedDevice = device;
     await _saveDevice(device);
     _setConnected(true);
@@ -89,6 +94,7 @@ class DeviceConnectionService {
   }
 
   Future<void> disconnectActiveDevice() async {
+    _intentionalDisconnect = true;
     try {
       await _connectedDevice?.bleDevice.disconnect();
     } catch (_) {}
@@ -96,6 +102,7 @@ class DeviceConnectionService {
   }
 
   void clearRuntimeConnection() {
+    _intentionalDisconnect = true;
     _setConnected(false);
     _connectedDevice = null;
     _connectionSubscription?.cancel();

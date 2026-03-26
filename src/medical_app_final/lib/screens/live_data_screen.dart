@@ -6,6 +6,7 @@ import 'package:fl_chart/fl_chart.dart';
 import '../models/bluetooth_device.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
+import '../services/device_connection_service.dart';
 import '../services/recording_constants.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -274,7 +275,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   BluetoothCharacteristic? _txChar;
   BluetoothCharacteristic? _rxChar;
   StreamSubscription<List<int>>? _rxSub;
-  StreamSubscription<BluetoothConnectionState>? _connSub;
+  StreamSubscription<bool>? _connSub;
   final StringBuffer _buf = StringBuffer();
 
   // ── State ──
@@ -323,7 +324,14 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     _pulseAnim = Tween<double>(begin: 0.96, end: 1.04)
         .animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
-    _connSub = widget.device.bleDevice.connectionState.listen(_onConnStateChanged);
+    // Listen to DeviceConnectionService instead of raw bleDevice.connectionState.
+    // The raw stream replays a stale 'disconnected' event on subscribe, causing
+    // a false red banner for ~2s on entry. The service stream only fires on
+    // real state changes — no replay, no false flashes.
+    _connSub = DeviceConnectionService.instance.connectionStateStream.listen((connected) {
+      if (!mounted) return;
+      setState(() => _isConnected = connected);
+    });
     _setupUart();
 
     // Register device with backend (fire-and-forget)
@@ -335,10 +343,9 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   @override
   void dispose() {
-    // Auto-stop session if user closes screen while recording
-    if (_isRecording && _sessionId != null) {
-      ApiService.endSession(_sessionId!);
-    }
+    // Do NOT stop the session on dispose — if user navigates away while
+    // recording, the session continues in the background. It is only stopped
+    // when the user explicitly presses Stop.
     _recordingTimer?.cancel();
     _tabCtrl.dispose();
     _pulseCtrl.dispose();
@@ -799,9 +806,52 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   // ── Build ─────────────────────────────────────────────────────────────────────
 
+  Future<bool> _onWillPop() async {
+    if (!_isRecording) return true;
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Text('Recording in progress'),
+        content: const Text('What would you like to do with the active recording?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'cancel'),
+            child: const Text('Stay here'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'background'),
+            child: const Text('Keep recording & go back'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD63031),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context, 'stop'),
+            child: const Text('Stop & go back'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || choice == 'cancel') return false;
+    if (choice == 'stop') {
+      await _stopRecording();
+      return true;
+    }
+    return true; // 'background' — leave recording running
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final should = await _onWillPop();
+        if (should && mounted) Navigator.of(context).pop();
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
       appBar: _buildAppBar(),
       body: SafeArea(
@@ -824,7 +874,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           ],
         ),
       ),
-    );
+    ), // end Scaffold
+    ); // end PopScope
   }
 
   PreferredSizeWidget _buildAppBar() {

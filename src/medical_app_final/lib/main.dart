@@ -37,6 +37,8 @@ class _MedicalAppState extends State<MedicalApp> {
     _connectionSubscription =
       DeviceConnectionService.instance.connectionStateStream.listen((isConnected) {
       if (!mounted || isConnected || !ApiService.isLoggedIn) return;
+      // Only redirect on a REAL disconnect — not on BLE blips during navigation
+      if (DeviceConnectionService.instance.intentionalDisconnect) return;
 
       final nav = _navigatorKey.currentState;
       final ctx = _navigatorKey.currentContext;
