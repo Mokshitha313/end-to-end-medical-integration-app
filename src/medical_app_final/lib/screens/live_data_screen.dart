@@ -727,7 +727,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.1),
+                crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 0.92),
             itemCount: entries.length,
             itemBuilder: (_, i) => _buildReadingCard(entries[i].value),
           ),
@@ -824,7 +824,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     final hist = _history[r.key] ?? [];
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white, borderRadius: BorderRadius.circular(16),
         border: Border.all(color: color.withOpacity(0.25), width: 1.5),
@@ -844,7 +844,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         const SizedBox(height: 4),
         Text(
           r.value % 1 == 0 ? r.value.toInt().toString() : r.value.toStringAsFixed(1),
-          style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: color),
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: color),
         ),
         Text(unit, style: TextStyle(fontSize: 11, color: color.withOpacity(0.8))),
         const SizedBox(height: 2),

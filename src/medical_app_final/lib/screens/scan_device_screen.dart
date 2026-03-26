@@ -4,6 +4,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../models/bluetooth_device.dart';
 import 'connect_device_screen.dart';
 import 'package:flutter/foundation.dart';
+
 class ScanDeviceScreen extends StatefulWidget {
   final bool requiredConnectionFlow;
 
@@ -53,7 +54,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
 
   Future<void> _checkBluetoothStatus() async {
     try {
-      var adapterState = await FlutterBluePlus.adapterState.first;
+      final adapterState = await FlutterBluePlus.adapterState.first;
       setState(() {
         _isBluetoothOn = adapterState == BluetoothAdapterState.on;
       });
@@ -92,9 +93,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       return;
     }
 
-    setState(() {
-      _isScanning = true;
-    });
+    setState(() => _isScanning = true);
 
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
@@ -109,13 +108,10 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       }
 
       _scanSubscription = FlutterBluePlus.onScanResults.listen((results) {
-        for (var result in results) {
+        for (final result in results) {
           final deviceId = result.device.remoteId.str;
-
           if (!_deviceIds.contains(deviceId)) {
             final device = BluetoothDeviceModel.fromScanResult(result);
-
-            // Only add ESP32/Arduino/MediCare devices — filters out all other BLE devices
             if (device.isESP32 && mounted) {
               setState(() {
                 _deviceIds.add(deviceId);
@@ -128,11 +124,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       });
 
       Future.delayed(const Duration(seconds: 15), () {
-        if (mounted && _isScanning) {
-          setState(() {
-            _isScanning = false;
-          });
-        }
+        if (mounted && _isScanning) setState(() => _isScanning = false);
       });
     } catch (e) {
       setState(() {
@@ -145,9 +137,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
   void _stopScan() {
     FlutterBluePlus.stopScan();
     _scanSubscription?.cancel();
-    setState(() {
-      _isScanning = false;
-    });
+    if (mounted) setState(() => _isScanning = false);
   }
 
   Color _getSignalColor(int rssi) {
@@ -164,338 +154,22 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     return 'Poor';
   }
 
+  // ── Build ──────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1A8FD1),
-        elevation: 0,
-        title: const Row(
-          children: [
-            Icon(Icons.bluetooth_searching, color: Colors.white, size: 22),
-            SizedBox(width: 10),
-            Text(
-              'Find ESP32 Device',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          Container(
-            margin: const EdgeInsets.only(right: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  _isBluetoothOn ? Icons.bluetooth : Icons.bluetooth_disabled,
-                  color: Colors.white,
-                  size: 16,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  _isBluetoothOn ? 'Connected' : 'Disconnected',
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+      appBar: _buildAppBar(),
       body: SafeArea(
         child: Column(
           children: [
-            Container(
-              margin: const EdgeInsets.all(16),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF1A8FD1).withOpacity(0.10),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  ScaleTransition(
-                    scale: _isScanning
-                        ? _pulseAnim
-                        : const AlwaysStoppedAnimation(1.0),
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: _isScanning
-                            ? const Color(0xFF1A8FD1).withOpacity(0.15)
-                            : Colors.grey[100],
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        _isScanning ? Icons.radar : Icons.bluetooth,
-                        color: _isScanning
-                            ? const Color(0xFF1A8FD1)
-                            : Colors.grey[400],
-                        size: 28,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _isScanning
-                              ? 'Scanning for ESP32...'
-                              : 'Ready to scan',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: _isScanning
-                                ? const Color(0xFF0D3B66)
-                                : Colors.grey[600],
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _isScanning
-                              ? 'Found ${_devices.length} ESP32 device${_devices.length != 1 ? 's' : ''}'
-                              : 'Tap scan button to find ESP32 devices',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey[500],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_isScanning)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                const Color(0xFF1A8FD1),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${_devices.length}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1A8FD1),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (_errorMessage != null)
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD63031).withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: const Color(0xFFD63031).withOpacity(0.3)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline,
-                        color: const Color(0xFFD63031), size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _errorMessage!,
-                        style: const TextStyle(
-                          color: Color(0xFFD63031),
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            _buildScanCard(),
+            if (_errorMessage != null) _buildErrorBanner(),
             Expanded(
               child: _devices.isEmpty && !_isScanning
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.bluetooth_searching,
-                            size: 64,
-                            color: Colors.grey[300],
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'No ESP32 devices found',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Make sure your ESP32 is powered on',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey[500],
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _devices.length,
-                      itemBuilder: (context, index) {
-                        final device = _devices[index];
-                        final signalColor = _getSignalColor(device.rssi);
-
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          child: Material(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            elevation: 2,
-                            shadowColor:
-                                const Color(0xFF1A8FD1).withOpacity(0.1),
-                            child: InkWell(
-                              onTap: () {
-                                _showDeviceDetails(device);
-                              },
-                              borderRadius: BorderRadius.circular(16),
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 50,
-                                      height: 50,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF1A8FD1)
-                                            .withOpacity(0.15),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: const Icon(
-                                        Icons.memory,
-                                        color: Color(0xFF1A8FD1),
-                                        size: 28,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 16),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            device.name,
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w600,
-                                              color: Color(0xFF0D3B66),
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'ID: ${device.id.substring(0, 8)}...',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Colors.grey[500],
-                                            ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Row(
-                                            children: [
-                                              Icon(
-                                                Icons.signal_cellular_alt,
-                                                size: 16,
-                                                color: signalColor,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Expanded(
-                                                child: LinearProgressIndicator(
-                                                  value:
-                                                      (device.rssi + 100) / 100,
-                                                  backgroundColor:
-                                                      Colors.grey[200],
-                                                  valueColor:
-                                                      AlwaysStoppedAnimation<
-                                                          Color>(signalColor),
-                                                  minHeight: 4,
-                                                  borderRadius:
-                                                      BorderRadius.circular(2),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                '${device.rssi} dBm',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w500,
-                                                  color: signalColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Container(
-                                      width: 32,
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF1A8FD1)
-                                            .withOpacity(0.1),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        color: Color(0xFF1A8FD1),
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                  ? _buildEmptyState()
+                  : _buildDeviceList(),
             ),
           ],
         ),
@@ -510,6 +184,289 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         elevation: 4,
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+    );
+  }
+
+  // ── AppBar — fixed: title is plain text, BT badge moved into title row ─────
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      backgroundColor: const Color(0xFF1A8FD1),
+      elevation: 0,
+      // Let the back-button render automatically (no custom leading needed)
+      title: Row(
+        children: [
+          const Icon(Icons.bluetooth_searching, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          // Flexible prevents the text from pushing siblings off-screen
+          const Flexible(
+            child: Text(
+              'Find ESP32',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 10),
+          // BT status badge — compact, sits right of the title text
+          _BtBadge(isOn: _isBluetoothOn),
+        ],
+      ),
+    );
+  }
+
+  // ── Scan status card ───────────────────────────────────────────────────────
+  Widget _buildScanCard() {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1A8FD1).withOpacity(0.10),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          ScaleTransition(
+            scale: _isScanning
+                ? _pulseAnim
+                : const AlwaysStoppedAnimation(1.0),
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: _isScanning
+                    ? const Color(0xFF1A8FD1).withOpacity(0.15)
+                    : Colors.grey[100],
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                _isScanning ? Icons.radar : Icons.bluetooth,
+                color: _isScanning
+                    ? const Color(0xFF1A8FD1)
+                    : Colors.grey[400],
+                size: 28,
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _isScanning ? 'Scanning for ESP32...' : 'Ready to scan',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: _isScanning
+                        ? const Color(0xFF0D3B66)
+                        : Colors.grey[600],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _isScanning
+                      ? 'Found ${_devices.length} device${_devices.length != 1 ? 's' : ''}'
+                      : 'Tap scan button to find ESP32 devices',
+                  style: TextStyle(fontSize: 13, color: Colors.grey[500]),
+                ),
+              ],
+            ),
+          ),
+          if (_isScanning)
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A8FD1).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFF1A8FD1)),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${_devices.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF1A8FD1),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFD63031).withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD63031).withOpacity(0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFD63031), size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              _errorMessage!,
+              style: const TextStyle(color: Color(0xFFD63031), fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.bluetooth_searching, size: 64, color: Colors.grey[300]),
+          const SizedBox(height: 16),
+          Text(
+            'No ESP32 devices found',
+            style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey[600]),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Make sure your ESP32 is powered on',
+            style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceList() {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+      itemCount: _devices.length,
+      itemBuilder: (context, index) {
+        final device = _devices[index];
+        final signalColor = _getSignalColor(device.rssi);
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            elevation: 2,
+            shadowColor: const Color(0xFF1A8FD1).withOpacity(0.1),
+            child: InkWell(
+              onTap: () => _showDeviceDetails(device),
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A8FD1).withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.memory,
+                          color: Color(0xFF1A8FD1), size: 28),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            device.name,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0D3B66),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'ID: ${device.id.substring(0, 8)}...',
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey[500]),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Icon(Icons.signal_cellular_alt,
+                                  size: 16, color: signalColor),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: LinearProgressIndicator(
+                                  value: (device.rssi + 100) / 100,
+                                  backgroundColor: Colors.grey[200],
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                      signalColor),
+                                  minHeight: 4,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${device.rssi} dBm',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: signalColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A8FD1).withOpacity(0.1),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.arrow_forward_rounded,
+                          color: Color(0xFF1A8FD1), size: 18),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -541,11 +498,8 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                   color: const Color(0xFF1A8FD1).withOpacity(0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.memory,
-                  color: Color(0xFF1A8FD1),
-                  size: 35,
-                ),
+                child: const Icon(Icons.memory,
+                    color: Color(0xFF1A8FD1), size: 35),
               ),
               const SizedBox(height: 16),
               Text(
@@ -557,34 +511,22 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                device.id,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey[500],
-                ),
-              ),
+              Text(device.id,
+                  style:
+                      TextStyle(fontSize: 12, color: Colors.grey[500])),
               const SizedBox(height: 24),
               const Divider(),
               const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  _buildDetailItem(
-                    'Signal',
-                    '${device.rssi} dBm',
-                    _getSignalColor(device.rssi),
-                  ),
-                  _buildDetailItem(
-                    'Quality',
-                    _getSignalStrength(device.rssi),
-                    _getSignalColor(device.rssi),
-                  ),
-                  _buildDetailItem(
-                    'Type',
-                    'ESP32',
-                    const Color(0xFF1A8FD1),
-                  ),
+                  _buildDetailItem('Signal',
+                      '${device.rssi} dBm', _getSignalColor(device.rssi)),
+                  _buildDetailItem('Quality',
+                      _getSignalStrength(device.rssi),
+                      _getSignalColor(device.rssi)),
+                  _buildDetailItem('Type', 'ESP32',
+                      const Color(0xFF1A8FD1)),
                 ],
               ),
               const SizedBox(height: 24),
@@ -596,7 +538,8 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                     MaterialPageRoute(
                       builder: (_) => ConnectDeviceScreen(
                         device: device,
-                        launchHomeOnConnect: widget.requiredConnectionFlow,
+                        launchHomeOnConnect:
+                            widget.requiredConnectionFlow,
                       ),
                     ),
                   );
@@ -612,9 +555,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 child: const Text(
                   'CONNECT DEVICE',
                   style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
+                      fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
               const SizedBox(height: 8),
@@ -628,23 +569,48 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
   Widget _buildDetailItem(String label, String value, Color color) {
     return Column(
       children: [
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: color,
-          ),
-        ),
+        Text(value,
+            style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.bold, color: color)),
         const SizedBox(height: 4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: Colors.grey[500],
-          ),
-        ),
+        Text(label,
+            style: TextStyle(fontSize: 12, color: Colors.grey[500])),
       ],
+    );
+  }
+}
+
+// ── Compact Bluetooth status badge for the AppBar ──────────────────────────
+class _BtBadge extends StatelessWidget {
+  final bool isOn;
+  const _BtBadge({required this.isOn});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.20),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isOn ? Icons.bluetooth : Icons.bluetooth_disabled,
+            color: Colors.white,
+            size: 14,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            isOn ? 'On' : 'Off',
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
     );
   }
 }

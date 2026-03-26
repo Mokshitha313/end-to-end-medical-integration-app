@@ -12,6 +12,7 @@ import 'screens/patient_detail_screen.dart';
 import 'screens/patient_history_screen.dart';
 import 'screens/live_data_screen.dart';
 import 'screens/required_device_connection_screen.dart';
+import 'screens/connect_device_screen.dart';
 import 'models/patient_model.dart';
 
 void main() async {
@@ -44,8 +45,6 @@ class _MedicalAppState extends State<MedicalApp> {
       final ctx = _navigatorKey.currentContext;
       if (ctx == null || nav == null) return;
 
-      // If recording is active, let LiveDataScreen handle the disconnect banner.
-      // Only force-redirect when NOT recording.
       if (RecordingStateService.instance.isRecording) return;
 
       ScaffoldMessenger.of(ctx).showSnackBar(
@@ -92,7 +91,7 @@ class _MedicalAppState extends State<MedicalApp> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Auth Page  (unchanged from original)
+// Auth Page
 // ─────────────────────────────────────────────────────────────────────────────
 
 class AuthPage extends StatefulWidget {
@@ -458,17 +457,15 @@ class _DashboardPageState extends State<DashboardPage> {
   int  _readingCount = 0;
   bool _loadingCount = true;
 
-  // Reactive subscriptions
   StreamSubscription<bool>? _recordingSub;
   StreamSubscription<bool>? _connectionSub;
-  Timer? _elapsedTimer; // ticks every second while recording to update banner
+  Timer? _elapsedTimer;
 
   @override
   void initState() {
     super.initState();
     _loadStats();
 
-    // Listen to recording state changes so the banner appears/disappears
     _recordingSub = RecordingStateService.instance.recordingStream.listen((_) {
       if (!mounted) return;
       setState(() {});
@@ -483,12 +480,10 @@ class _DashboardPageState extends State<DashboardPage> {
       }
     });
 
-    // Listen to connection state to refresh device card
     _connectionSub = DeviceConnectionService.instance.connectionStateStream.listen((_) {
       if (mounted) setState(() {});
     });
 
-    // Start elapsed timer if recording was already running before dashboard loaded
     if (RecordingStateService.instance.isRecording) {
       _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
@@ -510,7 +505,6 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _logout() async {
-    // Stop recording if active before logging out
     if (RecordingStateService.instance.isRecording) {
       RecordingStateService.instance.onRecordingStopped();
     }
@@ -520,13 +514,9 @@ class _DashboardPageState extends State<DashboardPage> {
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const AuthPage()));
   }
 
-  // ── FAB / recording button ─────────────────────────────────────────────────
-  /// Smart FAB: if recording is active, tap brings you BACK to LiveDataScreen.
-  /// Otherwise behaves as before.
   Future<void> _openRecordingFromFab() async {
     final rs = RecordingStateService.instance;
 
-    // ── CASE 1: Recording is already active → navigate back to it ────────────
     if (rs.isRecording && rs.recordingDevice != null) {
       Navigator.push(
         context,
@@ -540,7 +530,6 @@ class _DashboardPageState extends State<DashboardPage> {
       return;
     }
 
-    // ── CASE 2: Device is connected → start new recording ────────────────────
     final deviceService = DeviceConnectionService.instance;
     final connectedDevice = deviceService.connectedDevice;
 
@@ -552,7 +541,6 @@ class _DashboardPageState extends State<DashboardPage> {
       return;
     }
 
-    // ── CASE 3: No device connected → prompt ──────────────────────────────────
     if (!mounted) return;
     final shouldConnect = await showDialog<bool>(
       context: context,
@@ -572,11 +560,25 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   // ── Navigate to device screen ──────────────────────────────────────────────
+  // CHANGED: if a device is already connected, open its management screen
+  // directly instead of the BLE permission / scan flow.
   void _openDeviceScreen() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
-    ).then((_) => setState(() {}));
+    final ds = DeviceConnectionService.instance;
+    if (ds.isConnected && ds.connectedDevice != null) {
+      // Show the connected device status & management screen
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ConnectDeviceScreen(device: ds.connectedDevice!),
+        ),
+      ).then((_) => setState(() {}));
+    } else {
+      // Not connected — go through the normal BLE scan flow
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
+      ).then((_) => setState(() {}));
+    }
   }
 
   @override
@@ -707,15 +709,8 @@ class _DashboardPageState extends State<DashboardPage> {
                   color: Color(0xFF5E7A99), letterSpacing: 1.5)),
               const SizedBox(height: 12),
 
-              // ── Scan & Connect ────────────────────────────────────────────
-              _DashboardActionCard(
-                icon: Icons.bluetooth_searching_rounded, color: const Color(0xFF1A8FD1),
-                title: 'Scan & Connect Device', subtitle: 'Discover nearby BLE medical devices',
-                onTap: () => Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()))
-                    .then((_) => _loadStats()),
-              ),
-              const SizedBox(height: 14),
+              // ── "Scan & Connect Device" card REMOVED ─────────────────────
+              // (scanning happens before the home page now)
 
               if (_showRecordedSessionsAction) ...[
                 _DashboardActionCard(
@@ -818,7 +813,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final deviceName  = rs.recordingDevice?.name ?? 'Device';
 
     return GestureDetector(
-      onTap: _openRecordingFromFab, // tap banner → go back to recording
+      onTap: _openRecordingFromFab,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
@@ -829,7 +824,6 @@ class _DashboardPageState extends State<DashboardPage> {
               blurRadius: 12, offset: const Offset(0, 4))],
         ),
         child: Row(children: [
-          // Pulsing REC dot
           _PulsingDot(),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -841,7 +835,6 @@ class _DashboardPageState extends State<DashboardPage> {
               style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12),
             ),
           ])),
-          // Elapsed time
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
@@ -858,6 +851,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   // ── Connected device card ──────────────────────────────────────────────────
+  // CHANGED: label text now reflects the action available on tap
   Widget _buildDeviceCard(DeviceConnectionService ds) {
     final isConnected = ds.isConnected;
     final device = ds.connectedDevice;
@@ -907,7 +901,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   overflow: TextOverflow.ellipsis),
             ],
           ])),
-          // Action hint
+          // Action hint — "View Status" when connected, "Connect" otherwise
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
@@ -915,7 +909,7 @@ class _DashboardPageState extends State<DashboardPage> {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
-              isConnected ? 'Manage' : 'Connect',
+              isConnected ? 'View Status' : 'Connect',
               style: const TextStyle(fontSize: 11, color: Color(0xFF1A8FD1), fontWeight: FontWeight.w600),
             ),
           ),
@@ -961,7 +955,7 @@ class _PulsingDotState extends State<_PulsingDot> with SingleTickerProviderState
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Dashboard action card  (unchanged)
+// Dashboard action card
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _DashboardActionCard extends StatelessWidget {

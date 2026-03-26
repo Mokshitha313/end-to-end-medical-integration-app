@@ -8,6 +8,7 @@ import '../services/device_connection_service.dart';
 import '../main.dart' show DashboardPage;
 import 'chat_screen.dart';
 import 'live_data_screen.dart';
+import 'required_device_connection_screen.dart';
 
 enum _ConnectionStatus {
   idle, connecting, discovering, connected, failed, disconnected
@@ -102,12 +103,23 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
   }
 
   Future<void> _disconnect() async {
+    // Mark as intentional so the global listener doesn't force-redirect
+    DeviceConnectionService.instance.clearRuntimeConnection();
     try { await widget.device.bleDevice.disconnect(); } catch (_) {}
+  }
+
+  /// Disconnect and navigate all the way back to the connect-device screen.
+  Future<void> _disconnectAndGoToConnect() async {
+    await _disconnect();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
+      (route) => false,
+    );
   }
 
   // ── Patient picker → Live Monitor ────────────────────────────────────────
   Future<void> _openLiveMonitor() async {
-    // Show loading while fetching patients
     if (!mounted) return;
 
     final result = await ApiService.getPatients();
@@ -120,7 +132,6 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
           .toList();
     }
 
-    // Show patient picker bottom sheet
     if (!mounted) return;
     final selected = await showModalBottomSheet<PatientModel>(
       context: context,
@@ -131,13 +142,12 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
 
     if (!mounted) return;
 
-    // Navigate regardless — if no patient selected, data saves without patient link
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => LiveDataScreen(
           device: widget.device,
-          patient: selected,   // null if user skipped
+          patient: selected,
         ),
       ),
     );
@@ -197,40 +207,15 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
+        // ── Back button: just pop, never force-disconnect ─────────────────
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-          onPressed: () async {
-            if (_status == _ConnectionStatus.connected) {
-              final disconnect = await showDialog<bool>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text('Disconnect?'),
-                  content: Text(
-                      'Going back will disconnect from ${widget.device.name}.'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('Stay')),
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Disconnect',
-                            style: TextStyle(color: Colors.red))),
-                  ],
-                ),
-              );
-              if (disconnect == true) {
-                await _disconnect();
-                if (mounted) Navigator.pop(context);
-              }
-            } else {
-              Navigator.pop(context);
-            }
-          },
+          onPressed: () => Navigator.pop(context),
         ),
         title: const Row(children: [
           Icon(Icons.memory, color: Colors.white, size: 22),
           SizedBox(width: 10),
-          Text('Connect ESP32',
+          Text('Device Status',
               style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.bold,
@@ -509,8 +494,10 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
           ),
         ),
         const SizedBox(height: 12),
+        // ── Explicit disconnect ─────────────────────────────────────────────
+        // Tapping this disconnects AND navigates to the connect screen.
         OutlinedButton.icon(
-          onPressed: _disconnect,
+          onPressed: _disconnectAndGoToConnect,
           icon: const Icon(Icons.bluetooth_disabled_rounded,
               color: Color(0xFFD63031)),
           label: const Text('DISCONNECT',
@@ -575,7 +562,6 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Patient Picker Bottom Sheet
-// Shows list of patients — user picks one before Live Monitor opens
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _PatientPickerSheet extends StatelessWidget {
@@ -595,7 +581,6 @@ class _PatientPickerSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── Handle bar ────────────────────────────────────────────────
           Center(
             child: Container(
               width: 40, height: 4,
@@ -606,8 +591,6 @@ class _PatientPickerSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-
-          // ── Title ─────────────────────────────────────────────────────
           const Row(children: [
             Icon(Icons.person_search_rounded,
                 color: Color(0xFF1A8FD1), size: 22),
@@ -622,8 +605,6 @@ class _PatientPickerSheet extends StatelessWidget {
           const Text('Choose the patient for this recording session',
               style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99))),
           const SizedBox(height: 16),
-
-          // ── Patient list ──────────────────────────────────────────────
           if (patients.isEmpty)
             Container(
               padding: const EdgeInsets.all(24),
@@ -656,7 +637,6 @@ class _PatientPickerSheet extends StatelessWidget {
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
                 itemBuilder: (_, i) {
                   final p = patients[i];
-                  // Color per patient initial
                   final colors = [
                     const Color(0xFF1A8FD1),
                     const Color(0xFF0D9E8A),
@@ -665,7 +645,6 @@ class _PatientPickerSheet extends StatelessWidget {
                     const Color(0xFFD63031),
                   ];
                   final color = colors[p.name.codeUnitAt(0) % colors.length];
-
                   return Material(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -677,7 +656,6 @@ class _PatientPickerSheet extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.all(14),
                         child: Row(children: [
-                          // Avatar
                           CircleAvatar(
                             radius: 24,
                             backgroundColor: color.withOpacity(0.15),
@@ -688,7 +666,6 @@ class _PatientPickerSheet extends StatelessWidget {
                                     fontWeight: FontWeight.bold)),
                           ),
                           const SizedBox(width: 14),
-                          // Info
                           Expanded(child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -706,7 +683,6 @@ class _PatientPickerSheet extends StatelessWidget {
                               ),
                             ],
                           )),
-                          // Arrow
                           Icon(Icons.chevron_right_rounded,
                               color: color, size: 22),
                         ]),
@@ -716,10 +692,7 @@ class _PatientPickerSheet extends StatelessWidget {
                 },
               ),
             ),
-
           const SizedBox(height: 14),
-
-          // ── Skip button ───────────────────────────────────────────────
           OutlinedButton.icon(
             onPressed: () => Navigator.pop(context, null),
             icon: const Icon(Icons.skip_next_rounded,
