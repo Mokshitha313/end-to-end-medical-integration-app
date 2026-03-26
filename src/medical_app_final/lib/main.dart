@@ -3,6 +3,7 @@ import 'dart:async';
 import 'bluetooth_permission_page.dart';
 import 'services/api_service.dart';
 import 'services/device_connection_service.dart';
+import 'services/recording_state_service.dart';
 import 'screens/history_screen.dart';
 import 'screens/sessions_screen.dart';
 import 'screens/patient_selector_screen.dart';
@@ -35,14 +36,17 @@ class _MedicalAppState extends State<MedicalApp> {
   void initState() {
     super.initState();
     _connectionSubscription =
-      DeviceConnectionService.instance.connectionStateStream.listen((isConnected) {
+        DeviceConnectionService.instance.connectionStateStream.listen((isConnected) {
       if (!mounted || isConnected || !ApiService.isLoggedIn) return;
-      // Only redirect on a REAL disconnect — not on BLE blips during navigation
       if (DeviceConnectionService.instance.intentionalDisconnect) return;
 
       final nav = _navigatorKey.currentState;
       final ctx = _navigatorKey.currentContext;
       if (ctx == null || nav == null) return;
+
+      // If recording is active, let LiveDataScreen handle the disconnect banner.
+      // Only force-redirect when NOT recording.
+      if (RecordingStateService.instance.isRecording) return;
 
       ScaffoldMessenger.of(ctx).showSnackBar(
         const SnackBar(
@@ -68,9 +72,7 @@ class _MedicalAppState extends State<MedicalApp> {
 
   Widget _resolveHome() {
     if (!ApiService.isLoggedIn) return const AuthPage();
-    if (DeviceConnectionService.instance.isConnected) {
-      return const DashboardPage();
-    }
+    if (DeviceConnectionService.instance.isConnected) return const DashboardPage();
     return const RequiredDeviceConnectionScreen();
   }
 
@@ -90,18 +92,16 @@ class _MedicalAppState extends State<MedicalApp> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Auth Page
+// Auth Page  (unchanged from original)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
-
   @override
   State<AuthPage> createState() => _AuthPageState();
 }
 
-class _AuthPageState extends State<AuthPage>
-    with SingleTickerProviderStateMixin {
+class _AuthPageState extends State<AuthPage> with SingleTickerProviderStateMixin {
   bool _isLogin = true;
   bool _isLoading = false;
   late AnimationController _animCtrl;
@@ -123,8 +123,7 @@ class _AuthPageState extends State<AuthPage>
   @override
   void initState() {
     super.initState();
-    _animCtrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 350));
+    _animCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 350));
     _fadeAnim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeInOut);
     _animCtrl.forward();
   }
@@ -150,9 +149,7 @@ class _AuthPageState extends State<AuthPage>
     setState(() => _isLoading = true);
     try {
       final result = await ApiService.login(
-        email: _loginEmailCtrl.text.trim(),
-        password: _loginPassCtrl.text,
-      );
+          email: _loginEmailCtrl.text.trim(), password: _loginPassCtrl.text);
       if (!mounted) return;
       if (result.success) {
         Navigator.of(context).pushReplacement(
@@ -170,11 +167,8 @@ class _AuthPageState extends State<AuthPage>
     setState(() => _isLoading = true);
     try {
       final result = await ApiService.register(
-        name:     _signNameCtrl.text.trim(),
-        phone:    _signPhoneCtrl.text.trim(),
-        email:    _signEmailCtrl.text.trim(),
-        password: _signPassCtrl.text,
-      );
+          name: _signNameCtrl.text.trim(), phone: _signPhoneCtrl.text.trim(),
+          email: _signEmailCtrl.text.trim(), password: _signPassCtrl.text);
       if (!mounted) return;
       if (result.success) {
         _showSnack('Account created! Logging you in…', isError: false);
@@ -194,8 +188,7 @@ class _AuthPageState extends State<AuthPage>
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg, style: const TextStyle(fontSize: 14)),
-      backgroundColor:
-          isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
+      backgroundColor: isError ? const Color(0xFFD63031) : const Color(0xFF0D9E8A),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       margin: const EdgeInsets.all(16),
@@ -215,10 +208,8 @@ class _AuthPageState extends State<AuthPage>
             children: [
               _buildHeader(),
               const SizedBox(height: 32),
-              FadeTransition(
-                opacity: _fadeAnim,
-                child: _isLogin ? _buildLoginForm() : _buildSignupForm(),
-              ),
+              FadeTransition(opacity: _fadeAnim,
+                  child: _isLogin ? _buildLoginForm() : _buildSignupForm()),
               const SizedBox(height: 20),
               _buildToggleRow(),
             ],
@@ -229,229 +220,163 @@ class _AuthPageState extends State<AuthPage>
   }
 
   Widget _buildHeader() {
-    return Column(
-      children: [
-        const SizedBox(height: 10),
-        Container(
-          width: 110, height: 110,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A8FD1),
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF1A8FD1).withOpacity(0.40),
-                blurRadius: 24, offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: ClipOval(
-            child: Image.network(
-              'https://img.icons8.com/ios-filled/100/ffffff/stethoscope.png',
-              width: 110, height: 110, fit: BoxFit.cover,
-              loadingBuilder: (context, child, loadingProgress) {
-                if (loadingProgress == null) return child;
-                return const Center(
-                    child: CircularProgressIndicator(
-                        color: Colors.white, strokeWidth: 2.5));
-              },
-              errorBuilder: (context, error, stackTrace) =>
-                  const Center(child: _StethoscopeIcon()),
-            ),
+    return Column(children: [
+      const SizedBox(height: 10),
+      Container(
+        width: 110, height: 110,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A8FD1), shape: BoxShape.circle,
+          boxShadow: [BoxShadow(color: const Color(0xFF1A8FD1).withOpacity(0.40),
+              blurRadius: 24, offset: const Offset(0, 10))],
+        ),
+        child: ClipOval(
+          child: Image.network(
+            'https://img.icons8.com/ios-filled/100/ffffff/stethoscope.png',
+            width: 110, height: 110, fit: BoxFit.cover,
+            loadingBuilder: (context, child, loadingProgress) {
+              if (loadingProgress == null) return child;
+              return const Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5));
+            },
+            errorBuilder: (context, error, stackTrace) => const Center(child: _StethoscopeIcon()),
           ),
         ),
-        const SizedBox(height: 16),
-        const Text('MediCare',
-            style: TextStyle(
-                fontSize: 30, fontWeight: FontWeight.bold,
-                color: Color(0xFF0D3B66), letterSpacing: 1.2)),
-        const SizedBox(height: 5),
-        Text(
-          _isLogin ? 'Login to your account' : 'Create a new account',
-          style: const TextStyle(fontSize: 14, color: Color(0xFF5E7A99)),
-        ),
-      ],
-    );
+      ),
+      const SizedBox(height: 16),
+      const Text('MediCare', style: TextStyle(
+          fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFF0D3B66), letterSpacing: 1.2)),
+      const SizedBox(height: 5),
+      Text(_isLogin ? 'Login to your account' : 'Create a new account',
+          style: const TextStyle(fontSize: 14, color: Color(0xFF5E7A99))),
+    ]);
   }
 
   Widget _buildLoginForm() {
-    return _card(
-      child: Form(
-        key: _loginFormKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _sectionLabel('LOGIN'),
-            const SizedBox(height: 20),
-            _field(controller: _loginEmailCtrl, label: 'Email Address',
-                icon: Icons.email_outlined,
-                keyboardType: TextInputType.emailAddress,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Email is required';
-                  if (!v.contains('@')) return 'Enter a valid email';
-                  return null;
-                }),
-            const SizedBox(height: 16),
-            _field(controller: _loginPassCtrl, label: 'Password',
-                icon: Icons.lock_outline, obscure: _loginObscure,
-                suffixIcon: _eyeIcon(
-                    obscure: _loginObscure,
-                    onTap: () => setState(() => _loginObscure = !_loginObscure)),
-                validator: (v) {
-                  if (v == null || v.isEmpty) return 'Password is required';
-                  return null;
-                }),
-            const SizedBox(height: 24),
-            _primaryButton('LOGIN', _doLogin),
-            if (_isLoading) ...[
-              const SizedBox(height: 12),
-              const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-            ],
-          ],
-        ),
-      ),
-    );
+    return _card(child: Form(
+      key: _loginFormKey,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _sectionLabel('LOGIN'),
+        const SizedBox(height: 20),
+        _field(controller: _loginEmailCtrl, label: 'Email Address',
+            icon: Icons.email_outlined, keyboardType: TextInputType.emailAddress,
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return 'Email is required';
+              if (!v.contains('@')) return 'Enter a valid email';
+              return null;
+            }),
+        const SizedBox(height: 16),
+        _field(controller: _loginPassCtrl, label: 'Password',
+            icon: Icons.lock_outline, obscure: _loginObscure,
+            suffixIcon: _eyeIcon(obscure: _loginObscure,
+                onTap: () => setState(() => _loginObscure = !_loginObscure)),
+            validator: (v) {
+              if (v == null || v.isEmpty) return 'Password is required';
+              return null;
+            }),
+        const SizedBox(height: 24),
+        _primaryButton('LOGIN', _doLogin),
+        if (_isLoading) ...[const SizedBox(height: 12), const Center(child: CircularProgressIndicator(strokeWidth: 2))],
+      ]),
+    ));
   }
 
   Widget _buildSignupForm() {
-    return _card(
-      child: Form(
-        key: _signupFormKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _sectionLabel('SIGN UP'),
-            const SizedBox(height: 20),
-            _field(controller: _signNameCtrl, label: 'Full Name',
-                icon: Icons.person_outline,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Name is required';
-                  if (v.trim().length < 2) return 'Enter a valid name';
-                  return null;
-                }),
-            const SizedBox(height: 16),
-            _field(controller: _signPhoneCtrl, label: 'Phone Number',
-                icon: Icons.phone_outlined,
-                keyboardType: TextInputType.phone,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Phone number is required';
-                  if (v.trim().length < 10) return 'Enter a valid 10-digit phone number';
-                  return null;
-                }),
-            const SizedBox(height: 16),
-            _field(controller: _signEmailCtrl, label: 'Email Address',
-                icon: Icons.email_outlined,
-                keyboardType: TextInputType.emailAddress,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Email is required';
-                  if (!v.contains('@')) return 'Enter a valid email';
-                  return null;
-                }),
-            const SizedBox(height: 16),
-            _field(controller: _signPassCtrl, label: 'Password',
-                icon: Icons.lock_outline, obscure: _signObscure,
-                suffixIcon: _eyeIcon(
-                    obscure: _signObscure,
-                    onTap: () => setState(() => _signObscure = !_signObscure)),
-                validator: (v) {
-                  if (v == null || v.isEmpty) return 'Password is required';
-                  if (v.length < 6) return 'Password must be at least 6 characters';
-                  return null;
-                }),
-            const SizedBox(height: 24),
-            _primaryButton('CREATE ACCOUNT', _doSignup),
-            if (_isLoading) ...[
-              const SizedBox(height: 12),
-              const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-            ],
-          ],
-        ),
-      ),
-    );
+    return _card(child: Form(
+      key: _signupFormKey,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _sectionLabel('SIGN UP'),
+        const SizedBox(height: 20),
+        _field(controller: _signNameCtrl, label: 'Full Name', icon: Icons.person_outline,
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return 'Name is required';
+              if (v.trim().length < 2) return 'Enter a valid name';
+              return null;
+            }),
+        const SizedBox(height: 16),
+        _field(controller: _signPhoneCtrl, label: 'Phone Number',
+            icon: Icons.phone_outlined, keyboardType: TextInputType.phone,
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return 'Phone number is required';
+              if (v.trim().length < 10) return 'Enter a valid 10-digit phone number';
+              return null;
+            }),
+        const SizedBox(height: 16),
+        _field(controller: _signEmailCtrl, label: 'Email Address',
+            icon: Icons.email_outlined, keyboardType: TextInputType.emailAddress,
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return 'Email is required';
+              if (!v.contains('@')) return 'Enter a valid email';
+              return null;
+            }),
+        const SizedBox(height: 16),
+        _field(controller: _signPassCtrl, label: 'Password',
+            icon: Icons.lock_outline, obscure: _signObscure,
+            suffixIcon: _eyeIcon(obscure: _signObscure,
+                onTap: () => setState(() => _signObscure = !_signObscure)),
+            validator: (v) {
+              if (v == null || v.isEmpty) return 'Password is required';
+              if (v.length < 6) return 'Password must be at least 6 characters';
+              return null;
+            }),
+        const SizedBox(height: 24),
+        _primaryButton('CREATE ACCOUNT', _doSignup),
+        if (_isLoading) ...[const SizedBox(height: 12), const Center(child: CircularProgressIndicator(strokeWidth: 2))],
+      ]),
+    ));
   }
 
   Widget _card({required Widget child}) {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-              color: const Color(0xFF1A8FD1).withOpacity(0.10),
-              blurRadius: 28, offset: const Offset(0, 10)),
-        ],
+        color: Colors.white, borderRadius: BorderRadius.circular(20),
+        boxShadow: [BoxShadow(color: const Color(0xFF1A8FD1).withOpacity(0.10),
+            blurRadius: 28, offset: const Offset(0, 10))],
       ),
       child: child,
     );
   }
 
   Widget _sectionLabel(String text) {
-    return Row(
-      children: [
-        Container(width: 4, height: 18,
-            decoration: BoxDecoration(
-                color: const Color(0xFF1A8FD1),
-                borderRadius: BorderRadius.circular(2))),
-        const SizedBox(width: 10),
-        Text(text,
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.bold,
-                color: Color(0xFF0D3B66), letterSpacing: 2)),
-      ],
-    );
+    return Row(children: [
+      Container(width: 4, height: 18,
+          decoration: BoxDecoration(color: const Color(0xFF1A8FD1), borderRadius: BorderRadius.circular(2))),
+      const SizedBox(width: 10),
+      Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold,
+          color: Color(0xFF0D3B66), letterSpacing: 2)),
+    ]);
   }
 
   Widget _field({
-    required TextEditingController controller,
-    required String label,
-    required IconData icon,
-    TextInputType? keyboardType,
-    bool obscure = false,
-    Widget? suffixIcon,
+    required TextEditingController controller, required String label, required IconData icon,
+    TextInputType? keyboardType, bool obscure = false, Widget? suffixIcon,
     String? Function(String?)? validator,
   }) {
     return TextFormField(
-      controller: controller,
-      obscureText: obscure,
-      keyboardType: keyboardType,
-      validator: validator,
-      autovalidateMode: AutovalidateMode.onUserInteraction,
+      controller: controller, obscureText: obscure, keyboardType: keyboardType,
+      validator: validator, autovalidateMode: AutovalidateMode.onUserInteraction,
       style: const TextStyle(color: Color(0xFF0D3B66), fontSize: 15),
       decoration: InputDecoration(
-        labelText: label,
-        labelStyle: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
-        prefixIcon: Icon(icon, color: const Color(0xFF1A8FD1), size: 20),
-        suffixIcon: suffixIcon,
-        filled: true,
-        fillColor: const Color(0xFFF0F6FC),
+        labelText: label, labelStyle: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
+        prefixIcon: Icon(icon, color: const Color(0xFF1A8FD1), size: 20), suffixIcon: suffixIcon,
+        filled: true, fillColor: const Color(0xFFF0F6FC),
         errorStyle: const TextStyle(color: Color(0xFFD63031), fontSize: 12),
-        border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none),
-        enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: Color(0xFF1A8FD1), width: 1.5)),
-        errorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.2)),
-        focusedErrorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: Color(0xFFD63031), width: 1.5)),
-        contentPadding:
-            const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
       ),
     );
   }
 
   Widget _eyeIcon({required bool obscure, required VoidCallback onTap}) {
     return IconButton(
-      icon: Icon(
-        obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-        color: const Color(0xFF5E7A99), size: 20,
-      ),
+      icon: Icon(obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          color: const Color(0xFF5E7A99), size: 20),
       onPressed: onTap,
     );
   }
@@ -460,38 +385,25 @@ class _AuthPageState extends State<AuthPage>
     return ElevatedButton(
       onPressed: onPressed,
       style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFF1A8FD1),
-        foregroundColor: Colors.white,
+        backgroundColor: const Color(0xFF1A8FD1), foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(vertical: 15),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        elevation: 4,
-        shadowColor: const Color(0xFF1A8FD1).withOpacity(0.4),
+        elevation: 4, shadowColor: const Color(0xFF1A8FD1).withOpacity(0.4),
       ),
-      child: Text(label,
-          style: const TextStyle(
-              fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.4)),
+      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.4)),
     );
   }
 
   Widget _buildToggleRow() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          _isLogin ? "Don't have an account? " : 'Already have an account? ',
-          style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
-        ),
-        GestureDetector(
-          onTap: _toggleMode,
-          child: Text(
-            _isLogin ? 'Sign Up' : 'Login',
-            style: const TextStyle(
-                color: Color(0xFF1A8FD1),
-                fontSize: 14, fontWeight: FontWeight.bold),
-          ),
-        ),
-      ],
-    );
+    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      Text(_isLogin ? "Don't have an account? " : 'Already have an account? ',
+          style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 14)),
+      GestureDetector(
+        onTap: _toggleMode,
+        child: Text(_isLogin ? 'Sign Up' : 'Login',
+            style: const TextStyle(color: Color(0xFF1A8FD1), fontSize: 14, fontWeight: FontWeight.bold)),
+      ),
+    ]);
   }
 }
 
@@ -510,12 +422,8 @@ class _StethoscopePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final cx = size.width / 2;
-    final cy = size.height / 2;
+      ..color = Colors.white ..strokeWidth = 5 ..strokeCap = StrokeCap.round ..style = PaintingStyle.stroke;
+    final cx = size.width / 2, cy = size.height / 2;
     canvas.drawCircle(Offset(cx, cy + 18), 10, paint);
     final path = Path();
     path.moveTo(cx, cy + 8);
@@ -538,23 +446,62 @@ class _StethoscopePainter extends CustomPainter {
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
-
   @override
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  static const bool _showPatientHistoryAction = false;
-  static const bool _showRecordedSessionsAction = false;
-  static const bool _showReadingHistoryAction = false;
+  static const bool _showPatientHistoryAction    = false;
+  static const bool _showRecordedSessionsAction  = false;
+  static const bool _showReadingHistoryAction     = false;
 
   int  _readingCount = 0;
   bool _loadingCount = true;
+
+  // Reactive subscriptions
+  StreamSubscription<bool>? _recordingSub;
+  StreamSubscription<bool>? _connectionSub;
+  Timer? _elapsedTimer; // ticks every second while recording to update banner
 
   @override
   void initState() {
     super.initState();
     _loadStats();
+
+    // Listen to recording state changes so the banner appears/disappears
+    _recordingSub = RecordingStateService.instance.recordingStream.listen((_) {
+      if (!mounted) return;
+      setState(() {});
+      if (RecordingStateService.instance.isRecording) {
+        _elapsedTimer?.cancel();
+        _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) setState(() {});
+        });
+      } else {
+        _elapsedTimer?.cancel();
+        _elapsedTimer = null;
+      }
+    });
+
+    // Listen to connection state to refresh device card
+    _connectionSub = DeviceConnectionService.instance.connectionStateStream.listen((_) {
+      if (mounted) setState(() {});
+    });
+
+    // Start elapsed timer if recording was already running before dashboard loaded
+    if (RecordingStateService.instance.isRecording) {
+      _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _recordingSub?.cancel();
+    _connectionSub?.cancel();
+    _elapsedTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadStats() async {
@@ -563,27 +510,49 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _logout() async {
+    // Stop recording if active before logging out
+    if (RecordingStateService.instance.isRecording) {
+      RecordingStateService.instance.onRecordingStopped();
+    }
     await ApiService.logout();
     DeviceConnectionService.instance.clearRuntimeConnection();
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const AuthPage()));
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const AuthPage()));
   }
 
+  // ── FAB / recording button ─────────────────────────────────────────────────
+  /// Smart FAB: if recording is active, tap brings you BACK to LiveDataScreen.
+  /// Otherwise behaves as before.
   Future<void> _openRecordingFromFab() async {
+    final rs = RecordingStateService.instance;
+
+    // ── CASE 1: Recording is already active → navigate back to it ────────────
+    if (rs.isRecording && rs.recordingDevice != null) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LiveDataScreen(
+            device: rs.recordingDevice!,
+            patient: rs.recordingPatient,
+          ),
+        ),
+      ).then((_) => _loadStats());
+      return;
+    }
+
+    // ── CASE 2: Device is connected → start new recording ────────────────────
     final deviceService = DeviceConnectionService.instance;
     final connectedDevice = deviceService.connectedDevice;
 
     if (deviceService.isConnected && connectedDevice != null) {
       await Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (_) => LiveDataScreen(device: connectedDevice),
-        ),
+        MaterialPageRoute(builder: (_) => LiveDataScreen(device: connectedDevice)),
       ).then((_) => _loadStats());
       return;
     }
 
+    // ── CASE 3: No device connected → prompt ──────────────────────────────────
     if (!mounted) return;
     final shouldConnect = await showDialog<bool>(
       context: context,
@@ -591,26 +560,23 @@ class _DashboardPageState extends State<DashboardPage> {
         title: const Text('Device Not Connected'),
         content: const Text('Connect a device to start recording.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Connect Device'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Connect Device')),
         ],
       ),
     );
-
     if (shouldConnect == true && mounted) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => const RequiredDeviceConnectionScreen(),
-        ),
-      );
+      Navigator.push(context,
+          MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()));
     }
+  }
+
+  // ── Navigate to device screen ──────────────────────────────────────────────
+  void _openDeviceScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
+    ).then((_) => setState(() {}));
   }
 
   @override
@@ -619,6 +585,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final name  = user?['name']  as String? ?? 'User';
     final email = user?['email'] as String? ?? '';
 
+    final rs = RecordingStateService.instance;
+    final ds = DeviceConnectionService.instance;
+    final isRecording = rs.isRecording;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
@@ -626,27 +596,23 @@ class _DashboardPageState extends State<DashboardPage> {
         padding: const EdgeInsets.only(right: 8, bottom: 8),
         child: FloatingActionButton(
           onPressed: _openRecordingFromFab,
-          backgroundColor: const Color(0xFFD63031),
+          backgroundColor: isRecording ? const Color(0xFF0D3B66) : const Color(0xFFD63031),
           foregroundColor: Colors.white,
-          tooltip: 'Start Recording',
-          child: const Icon(Icons.fiber_manual_record_rounded),
+          tooltip: isRecording ? 'Back to Recording' : 'Start Recording',
+          child: Icon(
+            isRecording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded,
+          ),
         ),
       ),
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
         automaticallyImplyLeading: false,
-        title: const Row(
-          children: [
-            Icon(Icons.medical_services_rounded, color: Colors.white, size: 22),
-            SizedBox(width: 10),
-            Text('MediCare',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20)),
-          ],
-        ),
+        title: const Row(children: [
+          Icon(Icons.medical_services_rounded, color: Colors.white, size: 22),
+          SizedBox(width: 10),
+          Text('MediCare', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
+        ]),
         actions: [
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
@@ -663,7 +629,18 @@ class _DashboardPageState extends State<DashboardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── Profile card ───────────────────────────────────────────
+
+              // ── 🔴 ACTIVE RECORDING BANNER ─────────────────────────────
+              if (isRecording) ...[
+                _buildRecordingBanner(rs),
+                const SizedBox(height: 14),
+              ],
+
+              // ── 📡 CONNECTED DEVICE CARD ────────────────────────────────
+              _buildDeviceCard(ds),
+              const SizedBox(height: 14),
+
+              // ── Profile card ─────────────────────────────────────────────
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -672,148 +649,86 @@ class _DashboardPageState extends State<DashboardPage> {
                     begin: Alignment.topLeft, end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.35),
-                        blurRadius: 18, offset: const Offset(0, 8)),
-                  ],
+                  boxShadow: [BoxShadow(
+                      color: const Color(0xFF1A8FD1).withOpacity(0.35),
+                      blurRadius: 18, offset: const Offset(0, 8))],
                 ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: Colors.white.withOpacity(0.2),
-                      child: Text(
-                        name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Welcome back,',
-                              style: TextStyle(
-                                  color: Colors.white.withOpacity(0.8),
-                                  fontSize: 13)),
-                          Text(name,
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 2),
-                          Text(email,
-                              style: TextStyle(
-                                  color: Colors.white.withOpacity(0.7),
-                                  fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                child: Row(children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: Colors.white.withOpacity(0.2),
+                    child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                        style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Welcome back,', style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13)),
+                    Text(name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 2),
+                    Text(email, style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 12)),
+                  ])),
+                ]),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
 
-              // ── Stats card ─────────────────────────────────────────────
+              // ── Stats card ────────────────────────────────────────────────
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.08),
-                        blurRadius: 12, offset: const Offset(0, 4)),
-                  ],
+                  color: Colors.white, borderRadius: BorderRadius.circular(14),
+                  boxShadow: [BoxShadow(color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                      blurRadius: 12, offset: const Offset(0, 4))],
                 ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 48, height: 48,
+                child: Row(children: [
+                  Container(width: 48, height: 48,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.favorite_rounded,
-                          color: Color(0xFF1A8FD1), size: 26),
-                    ),
-                    const SizedBox(width: 16),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Total Readings Stored',
-                            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 13)),
-                        const SizedBox(height: 2),
-                        _loadingCount
-                            ? const SizedBox(
-                                width: 20, height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : Text(
-                                '$_readingCount',
-                                style: const TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF0D3B66)),
-                              ),
-                      ],
-                    ),
-                  ],
-                ),
+                          color: const Color(0xFF1A8FD1).withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.favorite_rounded, color: Color(0xFF1A8FD1), size: 26)),
+                  const SizedBox(width: 16),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Total Readings Stored',
+                        style: TextStyle(color: Color(0xFF5E7A99), fontSize: 13)),
+                    const SizedBox(height: 2),
+                    _loadingCount
+                        ? const SizedBox(width: 20, height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text('$_readingCount',
+                            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold,
+                                color: Color(0xFF0D3B66))),
+                  ]),
+                ]),
               ),
 
               const SizedBox(height: 28),
 
-              const Text(
-                'ACTIONS',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF5E7A99),
-                    letterSpacing: 1.5),
-              ),
+              const Text('ACTIONS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold,
+                  color: Color(0xFF5E7A99), letterSpacing: 1.5)),
               const SizedBox(height: 12),
 
-              // ── Scan & Connect ─────────────────────────────────────────
+              // ── Scan & Connect ────────────────────────────────────────────
               _DashboardActionCard(
-                icon: Icons.bluetooth_searching_rounded,
-                color: const Color(0xFF1A8FD1),
-                title: 'Scan & Connect Device',
-                subtitle: 'Discover nearby BLE medical devices',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()),
-                ).then((_) => _loadStats()),
+                icon: Icons.bluetooth_searching_rounded, color: const Color(0xFF1A8FD1),
+                title: 'Scan & Connect Device', subtitle: 'Discover nearby BLE medical devices',
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const BluetoothPermissionPage()))
+                    .then((_) => _loadStats()),
               ),
-
               const SizedBox(height: 14),
 
-              // ── Recorded Sessions ──────────────────────────────────────   
               if (_showRecordedSessionsAction) ...[
                 _DashboardActionCard(
-                  icon: Icons.folder_special_rounded,
-                  color: const Color(0xFFD63031),
-                  title: 'Recorded Sessions',
-                  subtitle: 'View sessions recorded from START to STOP',
+                  icon: Icons.folder_special_rounded, color: const Color(0xFFD63031),
+                  title: 'Recorded Sessions', subtitle: 'View sessions recorded from START to STOP',
                   onTap: () async {
-                    final patient = await Navigator.push<PatientModel>(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PatientSelectorScreen(
-                        title: 'Select Patient for Sessions',
-                      )),
-                    );
+                    final patient = await Navigator.push<PatientModel>(context,
+                        MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
+                            title: 'Select Patient for Sessions')));
                     if (patient != null && mounted) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                SessionsScreen(preSelectedPatient: patient)),
-                      ).then((_) => _loadStats());
+                      await Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => SessionsScreen(preSelectedPatient: patient)))
+                          .then((_) => _loadStats());
                     }
                   },
                 ),
@@ -821,43 +736,28 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
 
               _DashboardActionCard(
-                icon: Icons.inventory_2_rounded,
-                color: const Color(0xFF0D5C8E),
-                title: 'Unassigned Recordings',
-                subtitle: 'View recordings saved without patient assignment',
+                icon: Icons.inventory_2_rounded, color: const Color(0xFF0D5C8E),
+                title: 'Unassigned Recordings', subtitle: 'View recordings saved without patient assignment',
                 onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const SessionsScreen(unassignedOnly: true),
-                    ),
-                  ).then((_) => _loadStats());
+                  await Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const SessionsScreen(unassignedOnly: true)))
+                      .then((_) => _loadStats());
                 },
               ),
-
               const SizedBox(height: 14),
 
               if (_showReadingHistoryAction) ...[
                 _DashboardActionCard(
-                  icon: Icons.history_rounded,
-                  color: const Color(0xFF0D9E8A),
-                  title: 'View Reading History',
-                  subtitle: 'Browse all stored medical readings',
+                  icon: Icons.history_rounded, color: const Color(0xFF0D9E8A),
+                  title: 'View Reading History', subtitle: 'Browse all stored medical readings',
                   onTap: () async {
-                    final patient = await Navigator.push<PatientModel>(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PatientSelectorScreen(
-                        title: 'Select Patient for History',
-                      )),
-                    );
+                    final patient = await Navigator.push<PatientModel>(context,
+                        MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
+                            title: 'Select Patient for History')));
                     if (patient != null && mounted) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                HistoryScreen(preSelectedPatient: patient)),
-                      ).then((_) => _loadStats());
+                      await Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => HistoryScreen(preSelectedPatient: patient)))
+                          .then((_) => _loadStats());
                     }
                   },
                 ),
@@ -865,86 +765,204 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
 
               _DashboardActionCard(
-                icon: Icons.person_add_alt_1_rounded,
-                color: const Color(0xFF6C5CE7),
-                title: 'Add Patient',
-                subtitle: 'Create new patient record',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const AddEditPatientScreen(),
-                  ),
-                ).then((_) => _loadStats()),
+                icon: Icons.person_add_alt_1_rounded, color: const Color(0xFF6C5CE7),
+                title: 'Add Patient', subtitle: 'Create new patient record',
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const AddEditPatientScreen()))
+                    .then((_) => _loadStats()),
               ),
+              const SizedBox(height: 14),
 
-            const SizedBox(height: 14),
-
-            _DashboardActionCard(
-              icon: Icons.person_rounded,
-              color: const Color(0xFF0D9E8A),
-              title: 'Patient Details',
-              subtitle: 'View individual patient information',
-              onTap: () async {
-                final patient = await Navigator.push<PatientModel>(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const PatientSelectorScreen(
-                    title: 'Select Patient',
-                  )),
-                );
-                if (patient != null && mounted) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PatientDetailScreen(patient: patient),
-                    ),
-                  );
-                }
-              },
-            ),
-
-            const SizedBox(height: 14),
-
-            if (_showPatientHistoryAction)
               _DashboardActionCard(
-                icon: Icons.show_chart_rounded,
-                color: const Color(0xFFE8A020),
-                title: 'Patient History',
-                subtitle: 'View patient analytics & trends',
+                icon: Icons.person_rounded, color: const Color(0xFF0D9E8A),
+                title: 'Patient Details', subtitle: 'View individual patient information',
                 onTap: () async {
-                  final patient = await Navigator.push<PatientModel>(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const PatientSelectorScreen(
-                      title: 'Select Patient',
-                    )),
-                  );
+                  final patient = await Navigator.push<PatientModel>(context,
+                      MaterialPageRoute(builder: (_) => const PatientSelectorScreen(title: 'Select Patient')));
                   if (patient != null && mounted) {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => PatientHistoryScreen(patient: patient),
-                      ),
-                    );
+                    await Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => PatientDetailScreen(patient: patient)));
                   }
                 },
               ),
+              const SizedBox(height: 14),
+
+              if (_showPatientHistoryAction)
+                _DashboardActionCard(
+                  icon: Icons.show_chart_rounded, color: const Color(0xFFE8A020),
+                  title: 'Patient History', subtitle: 'View patient analytics & trends',
+                  onTap: () async {
+                    final patient = await Navigator.push<PatientModel>(context,
+                        MaterialPageRoute(builder: (_) => const PatientSelectorScreen(title: 'Select Patient')));
+                    if (patient != null && mounted) {
+                      await Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => PatientHistoryScreen(patient: patient)));
+                    }
+                  },
+                ),
 
               const SizedBox(height: 40),
-
-              Center(
-                child: Text(
-                  'MediCare v1.1  •  Team 18',
-                  style: TextStyle(color: Colors.grey[400], fontSize: 11),
-                ),
-              ),
+              Center(child: Text('MediCare v1.1  •  Team 18',
+                  style: TextStyle(color: Colors.grey[400], fontSize: 11))),
             ],
           ),
         ),
       ),
     );
   }
+
+  // ── Active recording banner ────────────────────────────────────────────────
+  Widget _buildRecordingBanner(RecordingStateService rs) {
+    final elapsed = rs.elapsedString;
+    final patientName = rs.recordingPatient?.name;
+    final deviceName  = rs.recordingDevice?.name ?? 'Device';
+
+    return GestureDetector(
+      onTap: _openRecordingFromFab, // tap banner → go back to recording
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFD63031),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [BoxShadow(
+              color: const Color(0xFFD63031).withOpacity(0.35),
+              blurRadius: 12, offset: const Offset(0, 4))],
+        ),
+        child: Row(children: [
+          // Pulsing REC dot
+          _PulsingDot(),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Recording in Progress',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+            const SizedBox(height: 2),
+            Text(
+              patientName != null ? '$deviceName  •  $patientName' : deviceName,
+              style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12),
+            ),
+          ])),
+          // Elapsed time
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
+            child: Text(elapsed,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
+                    fontSize: 14, fontFamily: 'monospace')),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.chevron_right_rounded, color: Colors.white),
+        ]),
+      ),
+    );
+  }
+
+  // ── Connected device card ──────────────────────────────────────────────────
+  Widget _buildDeviceCard(DeviceConnectionService ds) {
+    final isConnected = ds.isConnected;
+    final device = ds.connectedDevice;
+    final deviceName = device?.name ?? (ds.savedDevices.isNotEmpty ? ds.savedDevices.first.name : null);
+
+    return GestureDetector(
+      onTap: _openDeviceScreen,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isConnected
+                ? const Color(0xFF0D9E8A).withOpacity(0.4)
+                : Colors.grey.withOpacity(0.25),
+          ),
+          boxShadow: [BoxShadow(
+              color: (isConnected ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.08),
+              blurRadius: 8, offset: const Offset(0, 3))],
+        ),
+        child: Row(children: [
+          Container(
+            width: 40, height: 40,
+            decoration: BoxDecoration(
+              color: (isConnected ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              isConnected ? Icons.bluetooth_connected_rounded : Icons.bluetooth_disabled_rounded,
+              color: isConnected ? const Color(0xFF0D9E8A) : Colors.grey[500],
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              isConnected ? 'Device Connected' : 'No Device Connected',
+              style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600,
+                color: isConnected ? const Color(0xFF0D9E8A) : Colors.grey[600],
+              ),
+            ),
+            if (deviceName != null) ...[
+              const SizedBox(height: 2),
+              Text(deviceName, style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+                  overflow: TextOverflow.ellipsis),
+            ],
+          ])),
+          // Action hint
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A8FD1).withOpacity(0.10),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              isConnected ? 'Manage' : 'Connect',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF1A8FD1), fontWeight: FontWeight.w600),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pulsing red dot widget for the recording banner
+// ─────────────────────────────────────────────────────────────────────────────
+class _PulsingDot extends StatefulWidget {
+  @override
+  State<_PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<_PulsingDot> with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+  late Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 800))
+      ..repeat(reverse: true);
+    _anim = Tween<double>(begin: 0.5, end: 1.0).animate(_ctrl);
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _anim,
+      child: Container(
+        width: 10, height: 10,
+        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dashboard action card  (unchanged)
+// ─────────────────────────────────────────────────────────────────────────────
 
 class _DashboardActionCard extends StatelessWidget {
   final IconData icon;
@@ -954,55 +972,33 @@ class _DashboardActionCard extends StatelessWidget {
   final VoidCallback onTap;
 
   const _DashboardActionCard({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
+    required this.icon, required this.color, required this.title,
+    required this.subtitle, required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      elevation: 2,
-      shadowColor: color.withOpacity(0.15),
+      color: Colors.white, borderRadius: BorderRadius.circular(14),
+      elevation: 2, shadowColor: color.withOpacity(0.15),
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        onTap: onTap, borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.all(18),
-          child: Row(
-            children: [
-              Container(
-                width: 52, height: 52,
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color, size: 28),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF0D3B66))),
-                    const SizedBox(height: 2),
-                    Text(subtitle,
-                        style: TextStyle(
-                            fontSize: 13, color: Colors.grey[500])),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: Colors.grey[400]),
-            ],
-          ),
+          child: Row(children: [
+            Container(width: 52, height: 52,
+                decoration: BoxDecoration(color: color.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(13)),
+                child: Icon(icon, color: color, size: 28)),
+            const SizedBox(width: 16),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600,
+                  color: Color(0xFF0D3B66))),
+              const SizedBox(height: 2),
+              Text(subtitle, style: TextStyle(fontSize: 13, color: Colors.grey[500])),
+            ])),
+            Icon(Icons.chevron_right_rounded, color: Colors.grey[400]),
+          ]),
         ),
       ),
     );

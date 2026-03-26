@@ -85,3 +85,26 @@ Use these interventions to discourage fabrication and enforce process adherence.
 - Batch Updates: Updating logs retroactively for multiple days/weeks is considered a failure of process adherence.
 - Fabrication: Logging hours for work not supported by version control evidence (git commits) constitutes academic dishonesty and will result in a grade of zero for that module.
 - Verification: Teaching staff reserve the right to audit tracker data against commit timestamps and variance analysis.
+
+
+HOW TO RUN BACKEND (NGROK)
+1) cd /Users/arushishukla/Desktop/project-monorepo-team-18/src/backend
+source ../../.venv/bin/activate   # activate your venv
+uvicorn main:app --host 0.0.0.0 --port 8000
+
+2) # 1. Navigate to the backend directory
+cd /Users/arushishukla/Desktop/project-monorepo-team-18/src/backend
+
+# 2. Activate the virtual environment
+source /Users/arushishukla/Desktop/project-monorepo-team-18/.venv/bin/activate
+
+# 3. Install ngrok (if not already installed)
+brew install ngrok
+
+# 4. Authenticate ngrok (if needed - first time only)
+ngrok config add-authtoken YOUR_AUTH_TOKEN
+
+# 6. In a new terminal, expose the backend via ngrok (in Terminal 2)
+ngrok http 8000
+
+(MOSTLY JUST RUNNING LAST COMMAND WORKS IF YOU HAVE AUTH KEY CONFIGURED)

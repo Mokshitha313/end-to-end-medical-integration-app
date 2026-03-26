@@ -22,7 +22,7 @@ const bool _kIsAndroidEmulator = false;
 /// GET YOUR IP:
 ///   Linux/Mac  → Run: hostname -I
 ///   Windows    → Run: ipconfig (use IPv4 Address, e.g., 192.168.1.50)
-const String _kPhysicalDeviceIp = '10.177.29.13';
+const String _kPhysicalDeviceIp = '10.1.100.65';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // API BASE URL (calculated based on platform)
@@ -32,12 +32,16 @@ String get kApiBaseUrl {
   // Flutter Web (Chrome / Safari)
   if (kIsWeb) return 'http://localhost:8000';
 
+  // Override to use ngrok for all mobile platforms
+  // Replace this placeholder with your CURRENT running ngrok URL
+  return 'https://madelyn-nonschematized-midweekly.ngrok-free.dev';
+
   // Real physical phone on same WiFi as backend
-  if (_kIsPhysicalPhone) return 'http://$_kPhysicalDeviceIp:8000';
+  // if (_kIsPhysicalPhone) return 'http://$_kPhysicalDeviceIp:8000';
 
   // Android Emulator on same machine as backend
-  if (_kIsAndroidEmulator) return 'http://10.0.2.2:8000';
+  // if (_kIsAndroidEmulator) return 'http://10.0.2.2:8000';
 
   // Linux / Windows / macOS desktop
-  return 'http://localhost:8000';
+  // return 'http://localhost:8000';
 }
