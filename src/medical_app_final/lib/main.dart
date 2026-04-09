@@ -10,6 +10,7 @@ import 'screens/patient_selector_screen.dart';
 import 'screens/add_edit_patient_screen.dart';
 import 'screens/patient_detail_screen.dart';
 import 'screens/patient_history_screen.dart';
+import 'screens/audio_recording_screen.dart';
 import 'screens/live_data_screen.dart';
 import 'screens/required_device_connection_screen.dart';
 import 'screens/connect_device_screen.dart';
@@ -639,7 +640,13 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
 
               // ── 📡 CONNECTED DEVICE CARD ────────────────────────────────
-              _buildDeviceCard(ds),
+              StreamBuilder<DeviceConnectionStatus>(
+                stream: ds.connectionStatusStream,
+                initialData: ds.connectionStatus,
+                builder: (context, snapshot) {
+                  return _buildDeviceCard(ds, snapshot.data ?? DeviceConnectionStatus.disconnected);
+                },
+              ),
               const SizedBox(height: 14),
 
               // ── Profile card ─────────────────────────────────────────────
@@ -737,6 +744,34 @@ class _DashboardPageState extends State<DashboardPage> {
                   await Navigator.push(context,
                       MaterialPageRoute(builder: (_) => const SessionsScreen(unassignedOnly: true)))
                       .then((_) => _loadStats());
+                },
+              ),
+              const SizedBox(height: 14),
+
+              _DashboardActionCard(
+                icon: Icons.graphic_eq_rounded,
+                color: const Color(0xFF1A8FD1),
+                title: 'Audio Recording',
+                subtitle: 'Capture one WAV draft, preview locally, then submit',
+                onTap: () async {
+                  final patient = await Navigator.push<PatientModel>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PatientSelectorScreen(
+                        title: 'Select Patient for Audio Recording',
+                      ),
+                    ),
+                  );
+                  if (!mounted) return;
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AudioRecordingScreen(
+                        device: DeviceConnectionService.instance.connectedDevice,
+                        patient: patient,
+                      ),
+                    ),
+                  ).then((_) => _loadStats());
                 },
               ),
               const SizedBox(height: 14),
@@ -852,10 +887,16 @@ class _DashboardPageState extends State<DashboardPage> {
 
   // ── Connected device card ──────────────────────────────────────────────────
   // CHANGED: label text now reflects the action available on tap
-  Widget _buildDeviceCard(DeviceConnectionService ds) {
-    final isConnected = ds.isConnected;
-    final device = ds.connectedDevice;
+  Widget _buildDeviceCard(DeviceConnectionService ds, DeviceConnectionStatus status) {
+    final isConnected = status == DeviceConnectionStatus.connected;
+    final isConnecting = status == DeviceConnectionStatus.connecting;
+    final device = ds.connectedDevice ?? ds.pendingDevice;
     final deviceName = device?.name ?? (ds.savedDevices.isNotEmpty ? ds.savedDevices.first.name : null);
+    final statusColor = isConnected
+        ? const Color(0xFF0D9E8A)
+        : isConnecting
+            ? const Color(0xFF1A8FD1)
+            : Colors.grey;
 
     return GestureDetector(
       onTap: _openDeviceScreen,
@@ -865,40 +906,52 @@ class _DashboardPageState extends State<DashboardPage> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isConnected
-                ? const Color(0xFF0D9E8A).withOpacity(0.4)
-                : Colors.grey.withOpacity(0.25),
+            color: statusColor.withOpacity(0.4),
           ),
-          boxShadow: [BoxShadow(
-              color: (isConnected ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.08),
-              blurRadius: 8, offset: const Offset(0, 3))],
+          boxShadow: [BoxShadow(color: statusColor.withOpacity(0.08), blurRadius: 8, offset: const Offset(0, 3))],
         ),
         child: Row(children: [
           Container(
             width: 40, height: 40,
             decoration: BoxDecoration(
-              color: (isConnected ? const Color(0xFF0D9E8A) : Colors.grey).withOpacity(0.12),
+              color: statusColor.withOpacity(0.12),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(
-              isConnected ? Icons.bluetooth_connected_rounded : Icons.bluetooth_disabled_rounded,
-              color: isConnected ? const Color(0xFF0D9E8A) : Colors.grey[500],
-              size: 22,
-            ),
+            child: isConnecting
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  )
+                : Icon(
+                    isConnected ? Icons.bluetooth_connected_rounded : Icons.bluetooth_disabled_rounded,
+                    color: statusColor,
+                    size: 22,
+                  ),
           ),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-              isConnected ? 'Device Connected' : 'No Device Connected',
+              isConnected
+                  ? 'Device Connected'
+                  : isConnecting
+                      ? 'Connecting to Device'
+                      : 'No Device Connected',
               style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w600,
-                color: isConnected ? const Color(0xFF0D9E8A) : Colors.grey[600],
+                color: statusColor,
               ),
             ),
             if (deviceName != null) ...[
               const SizedBox(height: 2),
               Text(deviceName, style: TextStyle(fontSize: 12, color: Colors.grey[500]),
                   overflow: TextOverflow.ellipsis),
+            ],
+            if (isConnecting) ...[
+              const SizedBox(height: 2),
+              Text(
+                'BLE connection in progress',
+                style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+              ),
             ],
           ])),
           // Action hint — "View Status" when connected, "Connect" otherwise
@@ -909,7 +962,11 @@ class _DashboardPageState extends State<DashboardPage> {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
-              isConnected ? 'View Status' : 'Connect',
+              isConnected
+                  ? 'View Status'
+                  : isConnecting
+                      ? 'Connecting'
+                      : 'Connect',
               style: const TextStyle(fontSize: 11, color: Color(0xFF1A8FD1), fontWeight: FontWeight.w600),
             ),
           ),

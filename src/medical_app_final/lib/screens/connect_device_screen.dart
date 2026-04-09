@@ -61,6 +61,9 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
 
   void _onConnectionStateChange(BluetoothConnectionState state) {
     if (!mounted) return;
+    if (_isBusy) {
+      return;
+    }
     if (state == BluetoothConnectionState.disconnected) {
       setState(() {
         _status = _ConnectionStatus.disconnected;
@@ -77,6 +80,7 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       _errorMessage = null;
       _services = [];
     });
+    DeviceConnectionService.instance.markConnecting(widget.device);
     try {
       await widget.device.bleDevice
           .connect(timeout: const Duration(seconds: 15), autoConnect: false);
@@ -94,6 +98,7 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
       await DeviceConnectionService.instance.registerConnectedDevice(widget.device);
     } catch (e) {
       if (!mounted) return;
+      DeviceConnectionService.instance.markConnectionFailed();
       setState(() {
         _status = _ConnectionStatus.failed;
         _statusMessage = 'Connection failed';

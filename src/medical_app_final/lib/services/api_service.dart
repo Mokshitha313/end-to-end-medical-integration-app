@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
@@ -283,6 +284,7 @@ class ApiService {
     required String deviceId, required String rawValue,
     String? readingType, double? value, String? unit,
     String connectionMode = 'BLE', String? sessionId, String? patientId,
+    String? audioData,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -293,6 +295,7 @@ class ApiService {
         if (unit != null) 'unit': unit,
         if (sessionId != null) 'session_id': sessionId,
         'patient_id': patientId,
+        if (audioData != null) 'audio_data': audioData,
       };
       final res = await http.post(Uri.parse('$kApiBaseUrl/api/readings'),
           headers: _authHeaders, body: jsonEncode(body))
@@ -354,5 +357,63 @@ class ApiService {
       if (res.statusCode == 200) return (jsonDecode(res.body)['count'] as num).toInt();
     } catch (_) {}
     return 0;
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> submitAudioRecording({
+    required String deviceId,
+    required Uint8List audioBytes,
+    required String fileName,
+    String? patientId,
+    Duration? duration,
+  }) async {
+    if (_token == null) return ApiResult.err('Not authenticated');
+    try {
+      final sessionName = 'Audio ${DateTime.now().toString().substring(0, 16)}';
+      final startResult = await startSession(
+        patientId: patientId,
+        deviceId: deviceId,
+        sessionName: sessionName,
+        notes: 'Audio recording upload',
+      );
+      if (!startResult.success || startResult.data == null) {
+        return ApiResult.err(startResult.error ?? 'Failed to create audio session');
+      }
+
+      final sessionId = (startResult.data as Map<String, dynamic>)['id'] as String?;
+      if (sessionId == null || sessionId.isEmpty) {
+        return ApiResult.err('Failed to create audio session');
+      }
+
+      final audioBase64 = base64Encode(audioBytes);
+      final storeResult = await storeReading(
+        deviceId: deviceId,
+        rawValue: fileName,
+        readingType: 'AUDIO',
+        sessionId: sessionId,
+        patientId: patientId,
+        connectionMode: 'BLE',
+        audioData: audioBase64,
+      );
+      if (!storeResult.success || storeResult.data == null) {
+        return ApiResult.err(storeResult.error ?? 'Failed to upload audio recording');
+      }
+
+      final endResult = await endSession(
+        sessionId,
+        notes: 'Audio recording uploaded',
+        durationSeconds: duration?.inSeconds,
+      );
+      if (!endResult.success) {
+        return ApiResult.err(endResult.error ?? 'Audio uploaded, but session finalization failed');
+      }
+
+      return ApiResult.ok({
+        'session': startResult.data,
+        'reading': storeResult.data,
+        'ended_session': endResult.data,
+      });
+    } catch (e) {
+      return ApiResult.err(_friendlyError(e));
+    }
   }
 }

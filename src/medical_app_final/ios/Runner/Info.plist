@@ -30,6 +30,8 @@
 	<string>MediCare needs Bluetooth to connect to your medical device.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>MediCare needs Bluetooth to connect to your medical device.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MediCare needs microphone access to record local audio drafts.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Location is required for Bluetooth scanning.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
