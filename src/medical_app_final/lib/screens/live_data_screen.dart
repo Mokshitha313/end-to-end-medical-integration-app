@@ -7,8 +7,8 @@ import '../models/bluetooth_device.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
 import '../services/device_connection_service.dart';
-import '../services/recording_constants.dart';
 import '../services/recording_state_service.dart';
+import 'required_device_connection_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NUS UUIDs (must match ESP32 firmware)
@@ -225,6 +225,15 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     _connSub = DeviceConnectionService.instance.connectionStateStream.listen((connected) {
       if (!mounted) return;
       setState(() => _isConnected = connected);
+      if (!connected && ApiService.isLoggedIn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
+            (route) => false,
+          );
+        });
+      }
     });
 
     _setupUart();

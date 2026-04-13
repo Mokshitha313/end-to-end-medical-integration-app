@@ -82,8 +82,11 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
     });
     DeviceConnectionService.instance.markConnecting(widget.device);
     try {
-      await widget.device.bleDevice
-          .connect(timeout: const Duration(seconds: 15), autoConnect: false);
+      await widget.device.bleDevice.connect(
+        timeout: const Duration(seconds: 15),
+        autoConnect: false,
+        license: License.free,
+      );
       setState(() {
         _status = _ConnectionStatus.discovering;
         _statusMessage = 'Discovering services…';
@@ -309,31 +312,104 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: _statusColor.withOpacity(0.3)),
       ),
-      child: Row(children: [
-        if (_isBusy)
-          SizedBox(
-            width: 24, height: 24,
-            child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                valueColor: AlwaysStoppedAnimation<Color>(_statusColor)))
-        else
-          Icon(_statusIcon, color: _statusColor, size: 26),
-        const SizedBox(width: 14),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_connectionLabel,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-                  color: _statusColor)),
-          const SizedBox(height: 3),
-          Text(_statusMessage,
-              style: TextStyle(fontSize: 13, color: Colors.grey[600])),
-          if (_errorMessage != null) ...[
-            const SizedBox(height: 6),
-            Text(_errorMessage!,
-                style: const TextStyle(fontSize: 11, color: Color(0xFFD63031)),
-                maxLines: 3, overflow: TextOverflow.ellipsis),
-          ],
-        ])),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            if (_isBusy)
+              SizedBox(
+                width: 24, height: 24,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2.5,
+                    valueColor: AlwaysStoppedAnimation<Color>(_statusColor)))
+            else
+              Icon(_statusIcon, color: _statusColor, size: 26),
+            const SizedBox(width: 14),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_connectionLabel,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                      color: _statusColor)),
+              const SizedBox(height: 3),
+              Text(_statusMessage,
+                  style: TextStyle(fontSize: 13, color: Colors.grey[600])),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 6),
+                Text(_errorMessage!,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFFD63031)),
+                    maxLines: 3, overflow: TextOverflow.ellipsis),
+              ],
+            ])),
+          ]),
+          const SizedBox(height: 16),
+          _buildConnectionStatusIndicators(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConnectionStatusIndicators() {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildStatusIndicator(
+            'Connecting',
+            _status == _ConnectionStatus.connecting,
+            const Color(0xFF1A8FD1),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _buildStatusIndicator(
+            'Discovery',
+            _status == _ConnectionStatus.discovering,
+            const Color(0xFF1A8FD1),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _buildStatusIndicator(
+            'Connected',
+            _status == _ConnectionStatus.connected,
+            const Color(0xFF0D9E8A),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatusIndicator(String label, bool isActive, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 0),
+      decoration: BoxDecoration(
+        color: isActive ? color.withOpacity(0.15) : Colors.grey.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isActive ? color : Colors.grey.withOpacity(0.2),
+          width: 1.5,
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: isActive ? color : Colors.grey[400],
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: isActive ? color : Colors.grey[600],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

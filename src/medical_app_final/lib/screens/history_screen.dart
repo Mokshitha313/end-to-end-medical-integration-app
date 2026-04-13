@@ -88,13 +88,15 @@ class _HistoryScreenState extends State<HistoryScreen>
     final patient = await Navigator.push<PatientModel>(
       context,
       MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
-        title: 'Select Patient for History',
+        title: 'Select Patient for History (Optional)',
+        allowNoPatientSelection: true,
+        noPatientTitle: 'All Patients',
+        noPatientSubtitle: 'Show readings for every patient',
       )),
     );
-    if (patient != null) {
-      setState(() => _selectedPatient = patient);
-      await _fetchReadings();
-    }
+    // Allow null patient (shows all patients)
+    setState(() => _selectedPatient = patient);
+    await _fetchReadings();
   }
 
   // ── Build ──────────────────────────────────────────────────────────────────

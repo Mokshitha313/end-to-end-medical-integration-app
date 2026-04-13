@@ -754,11 +754,15 @@ class _DashboardPageState extends State<DashboardPage> {
                 title: 'Audio Recording',
                 subtitle: 'Capture one WAV draft, preview locally, then submit',
                 onTap: () async {
+                  // Make patient selection optional
                   final patient = await Navigator.push<PatientModel>(
                     context,
                     MaterialPageRoute(
                       builder: (_) => const PatientSelectorScreen(
-                        title: 'Select Patient for Audio Recording',
+                        title: 'Select Patient for Audio Recording (Optional)',
+                        allowNoPatientSelection: true,
+                        noPatientTitle: 'No Patient Selected',
+                        noPatientSubtitle: 'Record audio without assigning to a patient',
                       ),
                     ),
                   );
@@ -768,7 +772,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     MaterialPageRoute(
                       builder: (_) => AudioRecordingScreen(
                         device: DeviceConnectionService.instance.connectedDevice,
-                        patient: patient,
+                        patient: patient, // Can be null
                       ),
                     ),
                   ).then((_) => _loadStats());
@@ -781,10 +785,15 @@ class _DashboardPageState extends State<DashboardPage> {
                   icon: Icons.history_rounded, color: const Color(0xFF0D9E8A),
                   title: 'View Reading History', subtitle: 'Browse all stored medical readings',
                   onTap: () async {
+                    // Make patient selection optional for history
                     final patient = await Navigator.push<PatientModel>(context,
                         MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
-                            title: 'Select Patient for History')));
-                    if (patient != null && mounted) {
+                            title: 'Select Patient for History (Optional)',
+                            allowNoPatientSelection: true,
+                            noPatientTitle: 'All Patients',
+                            noPatientSubtitle: 'Show readings for every patient',
+                          )));
+                    if (mounted) {
                       await Navigator.push(context,
                           MaterialPageRoute(builder: (_) => HistoryScreen(preSelectedPatient: patient)))
                           .then((_) => _loadStats());

@@ -9,6 +9,7 @@ class ApiResult<T> {
   final bool success;
   final T? data;
   final String? error;
+
   ApiResult._({required this.success, this.data, this.error});
   factory ApiResult.ok(T data) => ApiResult._(success: true, data: data);
   factory ApiResult.err(String msg) => ApiResult._(success: false, error: msg);
@@ -78,22 +79,20 @@ class ApiService {
 
   static List<Map<String, dynamic>> _toMapList(dynamic body) {
     if (body is! List) return <Map<String, dynamic>>[];
-    return body
-        .whereType<Map>()
-        .map((m) => Map<String, dynamic>.from(m))
-        .toList();
+    return body.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
   }
 
-  // ── Auth ────────────────────────────────────────────────────────────────
-
+  // ── Auth ─────────────────────────────────────────────────────────────────
   static Future<ApiResult<Map<String, dynamic>>> register({
-    required String name, required String phone, required String email, required String password,
+    required String name, required String phone,
+    required String email, required String password,
   }) async {
     try {
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/auth/register'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'name': name, 'phone': phone, 'email': email, 'password': password}))
-          .timeout(const Duration(seconds: 15));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/auth/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'name': name, 'phone': phone, 'email': email, 'password': password}),
+      ).timeout(const Duration(seconds: 15));
       if (res.statusCode == 201) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         await _persist(body['access_token'] as String, body['user'] as Map<String, dynamic>);
@@ -107,10 +106,11 @@ class ApiService {
     required String email, required String password,
   }) async {
     try {
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/auth/login'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'email': email, 'password': password}))
-          .timeout(const Duration(seconds: 15));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/auth/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'password': password}),
+      ).timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         await _persist(body['access_token'] as String, body['user'] as Map<String, dynamic>);
@@ -121,23 +121,23 @@ class ApiService {
   }
 
   // ── Devices ──────────────────────────────────────────────────────────────
-
   static Future<ApiResult<Map<String, dynamic>>> registerDevice({
-    required String deviceId, required String deviceName, String connectionType = 'BLE',
+    required String deviceId, required String deviceName,
+    String connectionType = 'BLE',
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/devices'),
-          headers: _authHeaders,
-          body: jsonEncode({'device_id': deviceId, 'device_name': deviceName, 'connection_type': connectionType}))
-          .timeout(const Duration(seconds: 10));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/devices'),
+        headers: _authHeaders,
+        body: jsonEncode({'device_id': deviceId, 'device_name': deviceName, 'connection_type': connectionType}),
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode == 201 || res.statusCode == 200) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Device registration failed'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
   }
 
   // ── Patients ─────────────────────────────────────────────────────────────
-
   static Future<ApiResult<List>> getPatients() async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -151,20 +151,23 @@ class ApiService {
   static Future<ApiResult<Map<String, dynamic>>> createPatient(Map<String, dynamic> data) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/patients'),
-          headers: _authHeaders, body: jsonEncode(data))
-          .timeout(const Duration(seconds: 10));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/patients'),
+        headers: _authHeaders, body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode == 201) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Failed to create patient'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
   }
 
-  static Future<ApiResult<Map<String, dynamic>>> updatePatient(String id, Map<String, dynamic> data) async {
+  static Future<ApiResult<Map<String, dynamic>>> updatePatient(
+      String id, Map<String, dynamic> data) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final res = await http.put(Uri.parse('$kApiBaseUrl/api/patients/$id'),
-          headers: _authHeaders, body: jsonEncode(data))
-          .timeout(const Duration(seconds: 10));
+      final res = await http.put(
+        Uri.parse('$kApiBaseUrl/api/patients/$id'),
+        headers: _authHeaders, body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Failed to update patient'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
@@ -173,8 +176,9 @@ class ApiService {
   static Future<ApiResult<void>> deletePatient(String id) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final res = await http.delete(Uri.parse('$kApiBaseUrl/api/patients/$id'), headers: _authHeaders)
-          .timeout(const Duration(seconds: 10));
+      final res = await http.delete(
+        Uri.parse('$kApiBaseUrl/api/patients/$id'), headers: _authHeaders,
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) return ApiResult.ok(null);
       return ApiResult.err(_parseError(res, 'Failed to delete patient'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
@@ -183,15 +187,15 @@ class ApiService {
   static Future<int> getPatientReadingCount(String patientId) async {
     if (_token == null) return 0;
     try {
-      final uri = Uri.parse('$kApiBaseUrl/api/readings/count').replace(queryParameters: {'patient_id': patientId});
+      final uri = Uri.parse('$kApiBaseUrl/api/readings/count')
+          .replace(queryParameters: {'patient_id': patientId});
       final res = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) return (jsonDecode(res.body)['count'] as num).toInt();
     } catch (_) {}
     return 0;
   }
 
-  // ── Sessions ──────────────────────────────────────────────────────────────
-
+  // ── Sessions ─────────────────────────────────────────────────────────────
   static Future<ApiResult<Map<String, dynamic>>> startSession({
     String? patientId, required String deviceId, String? sessionName,
   }) async {
@@ -202,10 +206,10 @@ class ApiService {
         if (patientId != null) 'patient_id': patientId,
         if (sessionName != null) 'session_name': sessionName,
       };
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/sessions'),
-          headers: _authHeaders,
-          body: jsonEncode(body))
-          .timeout(const Duration(seconds: 25));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/sessions'),
+        headers: _authHeaders, body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 25));
       if (res.statusCode == 201) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Failed to start session'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
@@ -218,22 +222,21 @@ class ApiService {
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/sessions/$sessionId/end'),
-          headers: _authHeaders,
-          body: jsonEncode({
-            'notes': notes,
-            if (durationSeconds != null) 'duration_seconds': durationSeconds,
-          }))
-          .timeout(const Duration(seconds: 25));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/sessions/$sessionId/end'),
+        headers: _authHeaders,
+        body: jsonEncode({
+          'notes': notes,
+          if (durationSeconds != null) 'duration_seconds': durationSeconds,
+        }),
+      ).timeout(const Duration(seconds: 25));
       if (res.statusCode == 200) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Failed to end session'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
   }
 
   static Future<ApiResult<List<Map<String, dynamic>>>> getSessions({
-    String? patientId,
-    bool? activeOnly,
-    int? limit,
+    String? patientId, bool? activeOnly, int? limit,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -256,30 +259,22 @@ class ApiService {
     try {
       final uri = Uri.parse('$kApiBaseUrl/api/sessions/active');
       final res = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 25));
-      if (res.statusCode == 200) {
-        return ApiResult.ok(_toMapList(jsonDecode(res.body)));
-      }
+      if (res.statusCode == 200) return ApiResult.ok(_toMapList(jsonDecode(res.body)));
       return ApiResult.err(_parseError(res, 'Failed to fetch active sessions'));
-    } catch (e) {
-      return ApiResult.err(_friendlyError(e));
-    }
+    } catch (e) { return ApiResult.err(_friendlyError(e)); }
   }
 
   static Future<bool> deleteSession(String sessionId) async {
     if (_token == null) return false;
     try {
       final res = await http.delete(
-        Uri.parse('$kApiBaseUrl/api/sessions/$sessionId'),
-        headers: _authHeaders,
+        Uri.parse('$kApiBaseUrl/api/sessions/$sessionId'), headers: _authHeaders,
       ).timeout(const Duration(seconds: 10));
       return res.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
+    } catch (_) { return false; }
   }
 
-  // ── Readings ──────────────────────────────────────────────────────────────
-
+  // ── Readings ─────────────────────────────────────────────────────────────
   static Future<ApiResult<Map<String, dynamic>>> storeReading({
     required String deviceId, required String rawValue,
     String? readingType, double? value, String? unit,
@@ -297,9 +292,10 @@ class ApiService {
         'patient_id': patientId,
         if (audioData != null) 'audio_data': audioData,
       };
-      final res = await http.post(Uri.parse('$kApiBaseUrl/api/readings'),
-          headers: _authHeaders, body: jsonEncode(body))
-          .timeout(const Duration(seconds: 25));
+      final res = await http.post(
+        Uri.parse('$kApiBaseUrl/api/readings'),
+        headers: _authHeaders, body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 25));
       if (res.statusCode == 201) return ApiResult.ok(jsonDecode(res.body));
       return ApiResult.err(_parseError(res, 'Failed to store reading'));
     } catch (e) { return ApiResult.err(_friendlyError(e)); }
@@ -329,19 +325,15 @@ class ApiService {
   }
 
   static Future<ApiResult<List<Map<String, dynamic>>>> getSessionReadings(
-    String sessionId, {
-    int limit = 500,
-    int skip = 0,
-  }) async {
+    String sessionId, {int limit = 500, int skip = 0}
+  ) async {
     return getReadings(sessionId: sessionId, limit: limit, skip: skip);
   }
 
   static Future<ApiResult<Map<String, dynamic>>> getReadingSummary({String? patientId}) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final params = <String, String>{
-        if (patientId != null) 'patient_id': patientId,
-      };
+      final params = <String, String>{if (patientId != null) 'patient_id': patientId};
       final uri = Uri.parse('$kApiBaseUrl/api/readings/summary').replace(queryParameters: params);
       final res = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) return ApiResult.ok(jsonDecode(res.body) as Map<String, dynamic>);
@@ -352,13 +344,15 @@ class ApiService {
   static Future<int> getReadingCount() async {
     if (_token == null) return 0;
     try {
-      final res = await http.get(Uri.parse('$kApiBaseUrl/api/readings/count'), headers: _authHeaders)
-          .timeout(const Duration(seconds: 10));
+      final res = await http.get(
+        Uri.parse('$kApiBaseUrl/api/readings/count'), headers: _authHeaders,
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) return (jsonDecode(res.body)['count'] as num).toInt();
     } catch (_) {}
     return 0;
   }
 
+  // ── Audio Upload ──────────────────────────────────────────────────────────
   static Future<ApiResult<Map<String, dynamic>>> submitAudioRecording({
     required String deviceId,
     required Uint8List audioBytes,
@@ -369,12 +363,14 @@ class ApiService {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
       final sessionName = 'Audio ${DateTime.now().toString().substring(0, 16)}';
+
+      // FIX: removed `notes:` — startSession does not have that parameter
       final startResult = await startSession(
         patientId: patientId,
         deviceId: deviceId,
         sessionName: sessionName,
-        notes: 'Audio recording upload',
       );
+
       if (!startResult.success || startResult.data == null) {
         return ApiResult.err(startResult.error ?? 'Failed to create audio session');
       }
@@ -394,6 +390,7 @@ class ApiService {
         connectionMode: 'BLE',
         audioData: audioBase64,
       );
+
       if (!storeResult.success || storeResult.data == null) {
         return ApiResult.err(storeResult.error ?? 'Failed to upload audio recording');
       }
@@ -403,6 +400,7 @@ class ApiService {
         notes: 'Audio recording uploaded',
         durationSeconds: duration?.inSeconds,
       );
+
       if (!endResult.success) {
         return ApiResult.err(endResult.error ?? 'Audio uploaded, but session finalization failed');
       }

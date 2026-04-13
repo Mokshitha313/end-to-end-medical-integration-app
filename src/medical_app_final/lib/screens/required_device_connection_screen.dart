@@ -84,24 +84,26 @@ class _RequiredDeviceConnectionScreenState
   Widget build(BuildContext context) {
     final savedDevices = DeviceConnectionService.instance.savedDevices;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF0F6FC),
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: const Color(0xFF1A8FD1),
-        title: const Text(
-          'Connect Device',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.white),
-            onPressed: _logout,
-            tooltip: 'Logout',
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF0F6FC),
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          backgroundColor: const Color(0xFF1A8FD1),
+          title: const Text(
+            'Connect Device',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
           ),
-        ],
-      ),
-      body: SafeArea(
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.logout, color: Colors.white),
+              onPressed: _logout,
+              tooltip: 'Logout',
+            ),
+          ],
+        ),
+        body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -114,7 +116,7 @@ class _RequiredDeviceConnectionScreenState
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF1A8FD1).withOpacity(0.08),
+                        color: const Color(0xFF1A8FD1).withValues(alpha: 0.08),
                       blurRadius: 10,
                       offset: const Offset(0, 4),
                     ),
@@ -197,6 +199,7 @@ class _RequiredDeviceConnectionScreenState
             ],
           ),
         ),
+      ),
       ),
     );
   }
