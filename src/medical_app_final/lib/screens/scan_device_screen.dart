@@ -33,7 +33,6 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
   @override
   void initState() {
     super.initState();
-
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
@@ -41,7 +40,6 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     _pulseAnim = Tween<double>(begin: 1.0, end: 1.05).animate(
       CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
     );
-
     _checkBluetoothStatus();
   }
 
@@ -58,13 +56,11 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       setState(() {
         _isBluetoothOn = adapterState == BluetoothAdapterState.on;
       });
-
       FlutterBluePlus.adapterState.listen((state) {
         if (!mounted) return;
         setState(() {
           _isBluetoothOn = state == BluetoothAdapterState.on;
         });
-
         if (state == BluetoothAdapterState.off && _isScanning) {
           _stopScan();
           setState(() {
@@ -77,6 +73,42 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         _errorMessage = 'Error checking Bluetooth status';
       });
     }
+  }
+
+  /// Returns true if a raw scan result is from a medical device.
+  /// Checks BOTH the device name AND the advertised service UUIDs.
+  /// The UUID check is the KEY fix — Android often omits the device name
+  /// from advertisement packets, so name-only checks silently drop devices.
+  bool _isMedicalScanResult(ScanResult result) {
+    // Check 1 — name based (works when name is present in the packet)
+    final name = (result.device.platformName.isNotEmpty
+            ? result.device.platformName
+            : result.advertisementData.advName)
+        .toLowerCase();
+
+    final nameMatch = name.contains('esp32') ||
+        name.contains('esp') ||
+        name.contains('arduino') ||
+        name.contains('medicare') ||
+        name.contains('medicodevice') ||
+        name.contains('medico') ||
+        name.contains('medic') ||
+        name.contains('nus');
+
+    if (nameMatch) return true;
+
+    // Check 2 — service UUID based (fallback when name is missing/empty)
+    // Android BLE frequently sends advertisement packets without the device
+    // name. Matching on the known service UUID guarantees we still catch it.
+    final uuids = result.advertisementData.serviceUuids
+        .map((u) => u.toString().toUpperCase())
+        .toList();
+
+    return uuids.any((uuid) =>
+        uuid.contains('BDF0FF00') ||   // MedicoDevice audio sensor service
+        uuid.contains('6E400001') ||   // Nordic UART service (ESP32-MediCare)
+        uuid.contains('6E400002') ||
+        uuid.contains('6E400003'));
   }
 
   Future<void> _startScan() async {
@@ -111,8 +143,10 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         for (final result in results) {
           final deviceId = result.device.remoteId.str;
           if (!_deviceIds.contains(deviceId)) {
-            final device = BluetoothDeviceModel.fromScanResult(result);
-            if (device.isESP32 && mounted) {
+            // Use raw ScanResult for filtering (has service UUIDs + name)
+            // then build the model only for devices that pass
+            if (_isMedicalScanResult(result) && mounted) {
+              final device = BluetoothDeviceModel.fromScanResult(result);
               setState(() {
                 _deviceIds.add(deviceId);
                 _devices.add(device);
@@ -154,8 +188,6 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     return 'Poor';
   }
 
-  // ── Build ──────────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -187,20 +219,17 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     );
   }
 
-  // ── AppBar — fixed: title is plain text, BT badge moved into title row ─────
   PreferredSizeWidget _buildAppBar() {
     return AppBar(
       backgroundColor: const Color(0xFF1A8FD1),
       elevation: 0,
-      // Let the back-button render automatically (no custom leading needed)
       title: Row(
         children: [
           const Icon(Icons.bluetooth_searching, color: Colors.white, size: 20),
           const SizedBox(width: 8),
-          // Flexible prevents the text from pushing siblings off-screen
           const Flexible(
             child: Text(
-              'Find ESP32',
+              'Find Devices',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,
@@ -210,14 +239,12 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
             ),
           ),
           const SizedBox(width: 10),
-          // BT status badge — compact, sits right of the title text
           _BtBadge(isOn: _isBluetoothOn),
         ],
       ),
     );
   }
 
-  // ── Scan status card ───────────────────────────────────────────────────────
   Widget _buildScanCard() {
     return Container(
       margin: const EdgeInsets.all(16),
@@ -263,7 +290,9 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _isScanning ? 'Scanning for ESP32...' : 'Ready to scan',
+                  _isScanning
+                      ? 'Scanning for medical devices...'
+                      : 'Ready to scan',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
@@ -276,7 +305,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 Text(
                   _isScanning
                       ? 'Found ${_devices.length} device${_devices.length != 1 ? 's' : ''}'
-                      : 'Tap scan button to find ESP32 devices',
+                      : 'Tap scan to find ESP32 & audio sensor',
                   style: TextStyle(fontSize: 13, color: Colors.grey[500]),
                 ),
               ],
@@ -284,8 +313,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
           ),
           if (_isScanning)
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: const Color(0xFF1A8FD1).withOpacity(0.1),
                 borderRadius: BorderRadius.circular(20),
@@ -351,7 +379,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
           Icon(Icons.bluetooth_searching, size: 64, color: Colors.grey[300]),
           const SizedBox(height: 16),
           Text(
-            'No ESP32 devices found',
+            'No medical devices found',
             style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
@@ -359,8 +387,9 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
           ),
           const SizedBox(height: 8),
           Text(
-            'Make sure your ESP32 is powered on',
+            'Make sure your ESP32 or audio sensor is powered on',
             style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+            textAlign: TextAlign.center,
           ),
         ],
       ),
@@ -374,6 +403,7 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       itemBuilder: (context, index) {
         final device = _devices[index];
         final signalColor = _getSignalColor(device.rssi);
+        final isAudio = device.isAudioSensor;
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -381,7 +411,10 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
             elevation: 2,
-            shadowColor: const Color(0xFF1A8FD1).withOpacity(0.1),
+            shadowColor: (isAudio
+                    ? const Color(0xFF0D9E8A)
+                    : const Color(0xFF1A8FD1))
+                .withOpacity(0.1),
             child: InkWell(
               onTap: () => _showDeviceDetails(device),
               borderRadius: BorderRadius.circular(16),
@@ -393,26 +426,61 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                       width: 50,
                       height: 50,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1A8FD1).withOpacity(0.15),
+                        color: (isAudio
+                                ? const Color(0xFF0D9E8A)
+                                : const Color(0xFF1A8FD1))
+                            .withOpacity(0.15),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.memory,
-                          color: Color(0xFF1A8FD1), size: 28),
+                      child: Icon(
+                        isAudio ? Icons.graphic_eq_rounded : Icons.memory,
+                        color: isAudio
+                            ? const Color(0xFF0D9E8A)
+                            : const Color(0xFF1A8FD1),
+                        size: 28,
+                      ),
                     ),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            device.name,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0D3B66),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  device.name,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF0D3B66),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (isAudio
+                                          ? const Color(0xFF0D9E8A)
+                                          : const Color(0xFF1A8FD1))
+                                      .withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  isAudio ? 'AUDIO SENSOR' : 'ESP32',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: isAudio
+                                        ? const Color(0xFF0D9E8A)
+                                        : const Color(0xFF1A8FD1),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -471,6 +539,10 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
   }
 
   void _showDeviceDetails(BluetoothDeviceModel device) {
+    final isAudio = device.isAudioSensor;
+    final accentColor =
+        isAudio ? const Color(0xFF0D9E8A) : const Color(0xFF1A8FD1);
+
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -495,11 +567,14 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 width: 70,
                 height: 70,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1A8FD1).withOpacity(0.15),
+                  color: accentColor.withOpacity(0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.memory,
-                    color: Color(0xFF1A8FD1), size: 35),
+                child: Icon(
+                  isAudio ? Icons.graphic_eq_rounded : Icons.memory,
+                  color: accentColor,
+                  size: 35,
+                ),
               ),
               const SizedBox(height: 16),
               Text(
@@ -511,22 +586,36 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                 ),
               ),
               const SizedBox(height: 4),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accentColor.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  isAudio ? 'Audio Sensor' : 'ESP32 Device',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: accentColor),
+                ),
+              ),
+              const SizedBox(height: 8),
               Text(device.id,
-                  style:
-                      TextStyle(fontSize: 12, color: Colors.grey[500])),
+                  style: TextStyle(fontSize: 12, color: Colors.grey[500])),
               const SizedBox(height: 24),
               const Divider(),
               const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  _buildDetailItem('Signal',
-                      '${device.rssi} dBm', _getSignalColor(device.rssi)),
-                  _buildDetailItem('Quality',
-                      _getSignalStrength(device.rssi),
+                  _buildDetailItem('Signal', '${device.rssi} dBm',
                       _getSignalColor(device.rssi)),
-                  _buildDetailItem('Type', 'ESP32',
-                      const Color(0xFF1A8FD1)),
+                  _buildDetailItem('Quality', _getSignalStrength(device.rssi),
+                      _getSignalColor(device.rssi)),
+                  _buildDetailItem(
+                      'Type', isAudio ? 'Audio' : 'ESP32', accentColor),
                 ],
               ),
               const SizedBox(height: 24),
@@ -538,23 +627,22 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
                     MaterialPageRoute(
                       builder: (_) => ConnectDeviceScreen(
                         device: device,
-                        launchHomeOnConnect:
-                            widget.requiredConnectionFlow,
+                        launchHomeOnConnect: widget.requiredConnectionFlow,
                       ),
                     ),
                   );
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A8FD1),
+                  backgroundColor: accentColor,
                   foregroundColor: Colors.white,
                   minimumSize: const Size(double.infinity, 50),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                child: const Text(
-                  'CONNECT DEVICE',
-                  style: TextStyle(
+                child: Text(
+                  isAudio ? 'CONNECT AUDIO SENSOR' : 'CONNECT DEVICE',
+                  style: const TextStyle(
                       fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -573,14 +661,12 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
             style: TextStyle(
                 fontSize: 16, fontWeight: FontWeight.bold, color: color)),
         const SizedBox(height: 4),
-        Text(label,
-            style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[500])),
       ],
     );
   }
 }
 
-// ── Compact Bluetooth status badge for the AppBar ──────────────────────────
 class _BtBadge extends StatelessWidget {
   final bool isOn;
   const _BtBadge({required this.isOn});

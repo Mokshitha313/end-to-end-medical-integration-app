@@ -163,6 +163,15 @@ class DeviceConnectionService {
     await prefs.setString(_savedDevicesKey, payload);
   }
 
+  Future<void> forgetSavedDevice(String deviceId) async {
+    final list = List<SavedDeviceInfo>.from(_savedDevices);
+    list.removeWhere((entry) => entry.id == deviceId);
+    _savedDevices = list;
+    final prefs = await SharedPreferences.getInstance();
+    final payload = jsonEncode(_savedDevices.map((e) => e.toJson()).toList());
+    await prefs.setString(_savedDevicesKey, payload);
+  }
+
   void _setConnected(bool value) {
     if (_isConnected == value) return;
 

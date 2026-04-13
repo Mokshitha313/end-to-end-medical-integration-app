@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'dart:convert';
+import 'dart:math';
 import '../services/api_service.dart';
 import '../models/patient_model.dart';
 import 'patient_selector_screen.dart';
@@ -40,12 +42,50 @@ class _HistoryScreenState extends State<HistoryScreen>
     return s.toList()..sort();
   }
 
-  List<String> get _deviceIds {
-    final s = <String>{};
-    for (final r in _readings) {
-      s.add(r['device_id'] as String);
+  // Extract waveform samples from base64 audio data
+  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
+    try {
+      final bytes = base64Decode(base64Audio);
+      if (bytes.length <= 44) return [];
+
+      // WAV file: header is 44 bytes, then PCM data follows
+      final pcmBytes = bytes.sublist(44);
+      if (pcmBytes.isEmpty) return [];
+
+      // Calculate samples per bucket for even distribution
+      final samplesPerBucket = (pcmBytes.length / 2) ~/ numSamples;
+      if (samplesPerBucket <= 0) return [];
+
+      final result = <double>[];
+
+      for (int bucket = 0; bucket < numSamples; bucket++) {
+        final start = bucket * samplesPerBucket * 2; // 2 bytes per 16-bit sample
+        final end = ((bucket + 1) * samplesPerBucket * 2).clamp(0, pcmBytes.length);
+
+        if (start >= pcmBytes.length) break;
+
+        // Calculate RMS for this bucket
+        double sumSq = 0.0;
+        int sampleCount = 0;
+
+        for (int i = start; i + 1 < end; i += 2) {
+          int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
+          if (sample >= 0x8000) sample -= 0x10000; // sign-extend to int16
+          sumSq += sample * sample;
+          sampleCount++;
+        }
+
+        if (sampleCount > 0) {
+          final rms = sqrt(sumSq / sampleCount);
+          final normalized = (rms / 32768.0).clamp(0.0, 1.0);
+          result.add(normalized);
+        }
+      }
+
+      return result;
+    } catch (e) {
+      return [];
     }
-    return s.toList()..sort();
   }
 
   List<Map<String, dynamic>> get _filtered {
@@ -289,59 +329,6 @@ class _HistoryScreenState extends State<HistoryScreen>
     );
   }
 
-  // ── Filters row ───────────────────────────────────────────────────────────
-
-  Widget _buildFilters() {
-    if (_readings.isEmpty) return const SizedBox.shrink();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-      child: Row(
-        children: [
-          _filterChip('All Types', _filterType == null, () {
-            setState(() => _filterType = null);
-          }),
-          ..._readingTypes.map((t) => _filterChip(
-                t,
-                _filterType == t,
-                () => setState(
-                    () => _filterType = (_filterType == t) ? null : t),
-              )),
-          const SizedBox(width: 12),
-          ..._deviceIds.map((d) => _filterChip(
-                d.length > 14 ? '\u2026${d.substring(d.length - 10)}' : d,
-                _filterDevice == d,
-                () => setState(
-                    () => _filterDevice = (_filterDevice == d) ? null : d),
-              )),
-        ],
-      ),
-    );
-  }
-
-  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    const active = Color(0xFF1A8FD1);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(right: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? active : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-              color: selected ? active : Colors.grey.withOpacity(0.3)),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 12,
-                color: selected ? Colors.white : const Color(0xFF5E7A99),
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.normal)),
-      ),
-    );
-  }
-
   // ── List view ─────────────────────────────────────────────────────────────
 
   Widget _buildList() {
@@ -368,6 +355,7 @@ class _HistoryScreenState extends State<HistoryScreen>
     final raw      = r['raw_value']  as String? ?? '';
     final ts       = r['timestamp']  as String? ?? '';
     final deviceId = r['device_id']  as String? ?? '';
+    final audioData = r['audio_data'] as String?;
 
     final color = _typeColor(type);
 
@@ -397,76 +385,124 @@ class _HistoryScreenState extends State<HistoryScreen>
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(_typeIcon(type), color: color, size: 22),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(type,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: color)),
-                    const Spacer(),
-                    if (value != null)
-                      Text(
-                        '${(value as num).toStringAsFixed(1)} $unit',
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: color),
-                      ),
-                  ],
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 3),
-                Text(raw,
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey[500],
-                        fontFamily: 'monospace'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 3),
-                Row(
+                child: Icon(_typeIcon(type), color: color, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.access_time_rounded,
-                        size: 11, color: Colors.grey[400]),
-                    const SizedBox(width: 3),
-                    Text(timeStr,
-                        style:
-                            TextStyle(fontSize: 11, color: Colors.grey[400])),
-                    const Spacer(),
-                    Icon(Icons.memory_rounded,
-                        size: 11, color: Colors.grey[400]),
-                    const SizedBox(width: 3),
-                    Flexible(
-                      child: Text(
-                        deviceId.length > 12
-                            ? '${deviceId.substring(0, 10)}\u2026'
-                            : deviceId,
-                        style:
-                            TextStyle(fontSize: 11, color: Colors.grey[400]),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    Row(
+                      children: [
+                        Text(type,
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: color)),
+                        const Spacer(),
+                        if (value != null)
+                          Text(
+                            '${(value as num).toStringAsFixed(1)} $unit',
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: color),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(raw,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[500],
+                            fontFamily: 'monospace'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Icon(Icons.access_time_rounded,
+                            size: 11, color: Colors.grey[400]),
+                        const SizedBox(width: 3),
+                        Text(timeStr,
+                            style:
+                                TextStyle(fontSize: 11, color: Colors.grey[400])),
+                        const Spacer(),
+                        Icon(Icons.memory_rounded,
+                            size: 11, color: Colors.grey[400]),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            deviceId.length > 12
+                                ? '${deviceId.substring(0, 10)}\u2026'
+                                : deviceId,
+                            style:
+                                TextStyle(fontSize: 11, color: Colors.grey[400]),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+          // Add waveform display for AUDIO readings
+          if (type == 'AUDIO' && audioData != null && audioData.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Builder(builder: (context) {
+                final waveformSamples = _extractWaveformFromAudio(audioData, numSamples: 40);
+                if (waveformSamples.isEmpty) return const SizedBox.shrink();
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Audio Waveform',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: color)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 60,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: List.generate(
+                          waveformSamples.length,
+                          (index) {
+                            final value = waveformSamples[index].clamp(0.0, 1.0);
+                            final barHeight = 8 + (value * 44);
+                            return Expanded(
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(horizontal: 1),
+                                height: barHeight,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ),
         ],
       ),
     );

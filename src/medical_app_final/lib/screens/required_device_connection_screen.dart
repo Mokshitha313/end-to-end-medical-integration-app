@@ -190,7 +190,22 @@ class _RequiredDeviceConnectionScreenState
                         ),
                         title: Text(saved.name),
                         subtitle: Text(saved.id),
-                        trailing: const Icon(Icons.chevron_right_rounded),
+                        trailing: PopupMenuButton<String>(
+                          onSelected: (value) async {
+                            if (value == 'forget') {
+                              await DeviceConnectionService.instance.forgetSavedDevice(saved.id);
+                              if (!mounted) return;
+                              setState(() {});
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: 'forget',
+                              child: Text('Forget device'),
+                            ),
+                          ],
+                          icon: const Icon(Icons.more_vert, color: Color(0xFF1A8FD1)),
+                        ),
                         onTap: () => _connectSavedDevice(saved),
                       ),
                     ),

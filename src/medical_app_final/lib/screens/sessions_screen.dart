@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/api_service.dart';
@@ -948,6 +950,53 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
+    try {
+      final bytes = base64Decode(base64Audio);
+      if (bytes.length < 44) return List.filled(numSamples, 0.0); // WAV header is 44 bytes
+
+      // Skip WAV header (44 bytes) and read PCM data
+      final pcmData = bytes.sublist(44);
+      final samples = <int>[];
+
+      // Convert bytes to 16-bit signed integers (little-endian)
+      for (int i = 0; i < pcmData.length - 1; i += 2) {
+        final sample = (pcmData[i + 1] << 8) | pcmData[i];
+        samples.add(sample < 32768 ? sample : sample - 65536); // Convert to signed
+      }
+
+      if (samples.isEmpty) return List.filled(numSamples, 0.0);
+
+      // Calculate RMS amplitude for each bucket
+      final bucketSize = (samples.length / numSamples).ceil();
+      final waveform = <double>[];
+
+      for (int i = 0; i < numSamples; i++) {
+        final start = i * bucketSize;
+        final end = min(start + bucketSize, samples.length);
+        final bucket = samples.sublist(start, end);
+
+        if (bucket.isEmpty) {
+          waveform.add(0.0);
+          continue;
+        }
+
+        // Calculate RMS
+        double sumSquares = 0.0;
+        for (final sample in bucket) {
+          sumSquares += sample * sample;
+        }
+        final rms = sqrt(sumSquares / bucket.length);
+        final normalized = (rms / 32768.0).clamp(0.0, 1.0); // Normalize to 0.0-1.0
+        waveform.add(normalized);
+      }
+
+      return waveform;
+    } catch (e) {
+      return List.filled(numSamples, 0.0);
+    }
+  }
+
   Widget _buildReadingTile(Map<String, dynamic> r, int index) {
     final type  = (r['reading_type'] as String?) ?? 'RAW';
     final value = r['value'];
@@ -974,45 +1023,73 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withOpacity(0.15)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 34, height: 34,
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Center(
-              child: Text('${index + 1}',
+          Row(
+            children: [
+              Container(
+                width: 34, height: 34,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Center(
+                  child: Text('${index + 1}',
+                      style: TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.bold, color: color)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(raw,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[500],
+                            fontFamily: 'monospace'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              if (value != null) ...[
+                Text(
+                  '${(value as num).toStringAsFixed(1)} $unit',
                   style: TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.bold, color: color)),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(raw,
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey[500],
-                        fontFamily: 'monospace'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
+                      fontSize: 15, fontWeight: FontWeight.bold, color: color),
+                ),
+                const SizedBox(width: 12),
               ],
-            ),
+              Text(timeStr,
+                  style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+            ],
           ),
-          if (value != null) ...[
-            Text(
-              '${(value as num).toStringAsFixed(1)} $unit',
-              style: TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.bold, color: color),
+          if (type == 'AUDIO' && r['audio_data'] != null) ...[
+            const SizedBox(height: 8),
+            const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 60,
+              child: Row(
+                children: _extractWaveformFromAudio(r['audio_data'] as String).map((amp) {
+                  return Expanded(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      decoration: BoxDecoration(
+                        color: color.withOpacity(0.3),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                      height: amp * 60,
+                      alignment: Alignment.bottomCenter,
+                    ),
+                  );
+                }).toList(),
+              ),
             ),
-            const SizedBox(width: 12),
           ],
-          Text(timeStr,
-              style: TextStyle(fontSize: 11, color: Colors.grey[400])),
         ],
       ),
     );

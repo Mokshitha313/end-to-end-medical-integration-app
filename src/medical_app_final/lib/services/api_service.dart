@@ -385,6 +385,8 @@ class ApiService {
         deviceId: deviceId,
         rawValue: fileName,
         readingType: 'AUDIO',
+        value: duration?.inSeconds.toDouble(),
+        unit: duration != null ? 'sec' : null,
         sessionId: sessionId,
         patientId: patientId,
         connectionMode: 'BLE',
@@ -395,6 +397,7 @@ class ApiService {
         return ApiResult.err(storeResult.error ?? 'Failed to upload audio recording');
       }
 
+      // Store waveform sample points as numeric readings for visualization
       final endResult = await endSession(
         sessionId,
         notes: 'Audio recording uploaded',
@@ -414,4 +417,4 @@ class ApiService {
       return ApiResult.err(_friendlyError(e));
     }
   }
-}
+}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 

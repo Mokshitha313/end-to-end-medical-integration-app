@@ -11,6 +11,7 @@ import '../services/device_connection_service.dart';
 import 'history_screen.dart';
 import 'patient_history_screen.dart';
 
+
 class AudioRecordingScreen extends StatefulWidget {
   final BluetoothDeviceModel? device;
   final PatientModel? patient;
@@ -96,11 +97,21 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
 
     if (char == null) {
       setState(() => _bleCharFound = false);
-      throw Exception(
-        'Audio sensor characteristic not found on this device.\n'
-        'Make sure the UUIDs in AudioRecordingService match your sensor firmware '
-        '(kBleAudioServiceUuid / kBleAudioNotifyCharUuid).',
-      );
+      final discovered = _describeBleServices(services);
+      throw Exception('Audio sensor characteristic not found on this device.\n'
+          'Make sure the UUIDs in AudioRecordingService match your sensor firmware '
+          '(kBleAudioServiceUuid / kBleAudioNotifyCharUuid).\n\n'
+          'Discovered BLE services:\n$discovered');
+    }
+
+    final writeChar = AudioRecordingService.findAudioControlCharacteristic(services);
+    if (writeChar != null) {
+      try {
+        await writeChar.write([0x01], withoutResponse: false);
+      } catch (_) {
+        // If the sensor does not accept the command or the characteristic is
+        // not writable, we still continue and rely on notify mode.
+      }
     }
 
     setState(() => _bleCharFound = true);
@@ -112,6 +123,21 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   }
 
   // ─── Other controls (unchanged) ───────────────────────────────────────────
+
+  String _describeBleServices(List<BluetoothService> services) {
+    final buffer = StringBuffer();
+    for (final svc in services) {
+      buffer.writeln('- Service: ${svc.serviceUuid}');
+      for (final c in svc.characteristics) {
+        buffer.writeln('  - Char: ${c.characteristicUuid}');
+        buffer.writeln('    properties: notify=${c.properties.notify}, '
+            'indicate=${c.properties.indicate}, '
+            'write=${c.properties.write}, '
+            'writeWithoutResponse=${c.properties.writeWithoutResponse}');
+      }
+    }
+    return buffer.toString();
+  }
 
   Future<void> _stopRecording() async {
     await _service.stopRecording();
@@ -286,6 +312,11 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
         ),
         const SizedBox(height: 4),
         Text(
+          _useBleSource ? 'Source: BLE Sensor' : 'Source: Phone Mic',
+          style: const TextStyle(color: Color(0xFF5E7A99)),
+        ),
+        const SizedBox(height: 4),
+        Text(
           _service.statusMessage,
           style: const TextStyle(
               color: Color(0xFF0D9E8A), fontWeight: FontWeight.w600),
@@ -301,8 +332,6 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
     required bool hasDraft,
     required bool isPlaying,
   }) {
-    final deviceConnected = _device != null;
-
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -345,7 +374,7 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
           const SizedBox(height: 12),
 
           // ── BLE / Mic source toggle (only when a device is connected) ──
-          if (deviceConnected && !isRecording && !hasDraft) ...[
+          if (!isRecording && !hasDraft) ...[
             _buildSourceToggle(),
             const SizedBox(height: 12),
           ],
@@ -359,13 +388,14 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
           // ── Action buttons ─────────────────────────────────────────────
           if (!_loadingPermission && !isRecording && !hasDraft)
             ElevatedButton.icon(
-              onPressed: _device == null ? null : _startRecording,
+              onPressed: (!_useBleSource || _device != null) ? _startRecording : null,
               icon: const Icon(Icons.fiber_manual_record_rounded),
               label: const Text('START',
                   style: TextStyle(fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFD63031),
                 foregroundColor: Colors.white,
+                disabledBackgroundColor: Colors.grey.withOpacity(0.3),
                 minimumSize: const Size(double.infinity, 50),
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12)),
@@ -475,6 +505,7 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   // ─── BLE / Mic toggle row ─────────────────────────────────────────────────
 
   Widget _buildSourceToggle() {
+    final canUseBle = _device != null;
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFFF0F6FC),
@@ -516,18 +547,26 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
             ),
           ),
           GestureDetector(
-            onTap: () => setState(() {
-              _useBleSource = true;
-              _bleCharFound = null; // re-check on next start
-            }),
+            onTap: canUseBle
+                ? () => setState(() {
+                      _useBleSource = true;
+                      _bleCharFound = null; // re-check on next start
+                    })
+                : null,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: _useBleSource ? const Color(0xFF0D9E8A) : Colors.transparent,
+                color: _useBleSource
+                    ? const Color(0xFF0D9E8A)
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: _useBleSource ? const Color(0xFF0D9E8A) : Colors.grey.withOpacity(0.3),
+                  color: _useBleSource
+                      ? const Color(0xFF0D9E8A)
+                      : canUseBle
+                          ? Colors.grey.withOpacity(0.3)
+                          : Colors.grey.withOpacity(0.15),
                 ),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -535,7 +574,11 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: _useBleSource ? Colors.white : const Color(0xFF5E7A99))),
+                        color: _useBleSource
+                            ? Colors.white
+                            : canUseBle
+                                ? const Color(0xFF5E7A99)
+                                : Colors.grey)),
                 if (_bleCharFound == true) ...[
                   const SizedBox(width: 4),
                   const Icon(Icons.check_circle_rounded, size: 13, color: Colors.white),
@@ -546,6 +589,12 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
               ]),
             ),
           ),
+          if (!canUseBle)
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Text('Connect a device for BLE mode',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF5E7A99))),
+            ),
         ],
       ),
     );
@@ -554,6 +603,29 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   /// Small info chip shown under the source toggle when BLE mode is selected.
   Widget _buildBleHint() {
     final found = _bleCharFound;
+    if (_device == null) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFD63031).withOpacity(0.07),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFD63031).withOpacity(0.3)),
+        ),
+        child: const Row(children: [
+          Icon(Icons.warning_amber_rounded,
+              color: Color(0xFFD63031), size: 16),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Connect a BLE device first to use BLE audio sensor mode.',
+              style: TextStyle(fontSize: 11, color: Color(0xFFD63031)),
+            ),
+          ),
+        ]),
+      );
+    }
+
     if (found == false) {
       return Container(
         margin: const EdgeInsets.only(bottom: 8),
@@ -660,30 +732,40 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
                         : 'Start recording to see waveform',
                     style: const TextStyle(color: Color(0xFF5E7A99)),
                   ))
-                : SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+                : Builder(builder: (context) {
+                    final displayCount = 40;
+                    final displaySamples = samples.length <= displayCount
+                        ? samples
+                        : List<double>.generate(displayCount, (index) {
+                            final pos = (index * (samples.length - 1) /
+                                    (displayCount - 1))
+                                .round();
+                            return samples[pos];
+                          });
+                    return Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: samples.map((sample) {
-                        final height = 18 + (sample * 82);
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 120),
-                          margin: const EdgeInsets.symmetric(horizontal: 2),
-                          width: 7,
-                          height: height,
-                          decoration: BoxDecoration(
-                            color: sample > 0.7
-                                ? const Color(0xFFD63031)
-                                : sample > 0.35
-                                    ? const Color(0xFFE8A020)
-                                    : const Color(0xFF1A8FD1),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
+                      children: List.generate(
+                        displaySamples.length,
+                        (index) {
+                          final value = displaySamples[index].clamp(0.0, 1.0);
+                          final barHeight = 12 + (value * 88);
+                          return Expanded(
+                            child: Container(
+                              margin:
+                                  const EdgeInsets.symmetric(horizontal: 1),
+                              height: barHeight,
+                              decoration: BoxDecoration(
+                                color: isRecording
+                                    ? const Color(0xFF1A8FD1)
+                                    : const Color(0xFF0D9E8A),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  }),
           ),
         ],
       ),

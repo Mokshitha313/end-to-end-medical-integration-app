@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:path_provider/path_provider.dart';
@@ -124,7 +126,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
       buffer.writeln('─' * 50);
       buffer.writeln('Name:         ${widget.patient.name}');
       buffer.writeln('Age:          ${widget.patient.age} years');
-      buffer.writeln('Gender:       ${widget.patient.gender ?? 'N/A'}');
+      buffer.writeln('Gender:       ${widget.patient.gender}');
       if (widget.patient.bloodGroup != null) {
         buffer.writeln('Blood Group:  ${widget.patient.bloodGroup}');
       }
@@ -196,6 +198,53 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       margin: const EdgeInsets.all(16),
     ));
+  }
+
+  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
+    try {
+      final bytes = base64Decode(base64Audio);
+      if (bytes.length < 44) return List.filled(numSamples, 0.0); // WAV header is 44 bytes
+
+      // Skip WAV header (44 bytes) and read PCM data
+      final pcmData = bytes.sublist(44);
+      final samples = <int>[];
+
+      // Convert bytes to 16-bit signed integers (little-endian)
+      for (int i = 0; i < pcmData.length - 1; i += 2) {
+        final sample = (pcmData[i + 1] << 8) | pcmData[i];
+        samples.add(sample < 32768 ? sample : sample - 65536); // Convert to signed
+      }
+
+      if (samples.isEmpty) return List.filled(numSamples, 0.0);
+
+      // Calculate RMS amplitude for each bucket
+      final bucketSize = (samples.length / numSamples).ceil();
+      final waveform = <double>[];
+
+      for (int i = 0; i < numSamples; i++) {
+        final start = i * bucketSize;
+        final end = min(start + bucketSize, samples.length);
+        final bucket = samples.sublist(start, end);
+
+        if (bucket.isEmpty) {
+          waveform.add(0.0);
+          continue;
+        }
+
+        // Calculate RMS
+        double sumSquares = 0.0;
+        for (final sample in bucket) {
+          sumSquares += sample * sample;
+        }
+        final rms = sqrt(sumSquares / bucket.length);
+        final normalized = (rms / 32768.0).clamp(0.0, 1.0); // Normalize to 0.0-1.0
+        waveform.add(normalized);
+      }
+
+      return waveform;
+    } catch (e) {
+      return List.filled(numSamples, 0.0);
+    }
   }
 
   @override
@@ -347,22 +396,50 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: color.withOpacity(0.15)),
           ),
-          child: Row(children: [
-            Container(
-              width: 36, height: 36,
-              decoration: BoxDecoration(
-                  color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
-              child: Icon(_typeIcon(type), color: color, size: 18),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(type, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color)),
-              Text(timeStr, style: TextStyle(fontSize: 10, color: Colors.grey[400])),
-            ])),
-            if (value != null)
-              Text('${(value as num).toStringAsFixed(1)} $unit',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
-          ]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Container(
+                  width: 36, height: 36,
+                  decoration: BoxDecoration(
+                      color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+                  child: Icon(_typeIcon(type), color: color, size: 18),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(type, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color)),
+                  Text(timeStr, style: TextStyle(fontSize: 10, color: Colors.grey[400])),
+                ])),
+                if (value != null)
+                  Text('${(value as num).toStringAsFixed(1)} $unit',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
+              ]),
+              if (type == 'AUDIO' && r['audio_data'] != null) ...[
+                const SizedBox(height: 8),
+                const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: 60,
+                  child: Row(
+                    children: _extractWaveformFromAudio(r['audio_data'] as String).map((amp) {
+                      return Expanded(
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 1),
+                          decoration: BoxDecoration(
+                            color: color.withOpacity(0.3),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          height: amp * 60,
+                          alignment: Alignment.bottomCenter,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ],
+          ),
         );
       },
     );

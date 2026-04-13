@@ -17,15 +17,12 @@ class BluetoothDeviceModel {
 
   factory BluetoothDeviceModel.fromScanResult(ScanResult result) {
     String deviceName = result.device.platformName;
-
     if (deviceName.isEmpty) {
       deviceName = result.advertisementData.advName;
     }
     if (deviceName.isEmpty) {
-      deviceName =
-          'Unknown (${result.device.remoteId.str.substring(0, 8)}...)';
+      deviceName = 'Unknown (${result.device.remoteId.str.substring(0, 8)}...)';
     }
-
     return BluetoothDeviceModel(
       name: deviceName,
       id: result.device.remoteId.str,
@@ -34,13 +31,28 @@ class BluetoothDeviceModel {
     );
   }
 
-  bool get isESP32 {
+  /// Shows any medical / ESP32 device in the scan list.
+  /// Includes audio sensor "medicodevice" alongside existing ESP32-MediCare.
+  bool get isMedicalDevice {
     final nameLower = name.toLowerCase();
     return nameLower.contains('esp32') ||
         nameLower.contains('esp') ||
         nameLower.contains('arduino') ||
         nameLower.contains('medicare') ||
+        nameLower.contains('medicodevice') || // ← audio sensor exact name
+        nameLower.contains('medico') ||       // ← catches any medico variant
+        nameLower.contains('medic') ||
         nameLower.contains('nus');
+  }
+
+  /// Alias kept so no other file breaks — isESP32 still works everywhere.
+  bool get isESP32 => isMedicalDevice;
+
+  /// True specifically for the audio sensor box.
+  bool get isAudioSensor {
+    final nameLower = name.toLowerCase();
+    return nameLower.contains('medicodevice') ||
+        (nameLower.contains('medico') && !nameLower.contains('medicare'));
   }
 
   String get signalStrength {

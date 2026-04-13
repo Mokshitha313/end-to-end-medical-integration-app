@@ -66,15 +66,20 @@ class AudioRecordingService extends ChangeNotifier {
   // submit / playback flow works for both mic and BLE sources.
   // ─────────────────────────────────────────────────────────────────────────
 
-  /// UUID of the BLE GATT *service* on the audio sensor.
-  /// ⚠ Replace with the real UUID from your sensor firmware.
+  /// UUID of the BLE GATT *service* on the audio sensor (medicodevice).
+  /// Confirmed from device scan — Service 3 on the sensor.
   static const String kBleAudioServiceUuid =
-      '00001234-0000-1000-8000-00805f9b34fb';
+      'BDF0FF00-CAFE-BABE-DEAD-BEEF12345678';
 
-  /// UUID of the BLE *characteristic* that streams PCM bytes via NOTIFY.
-  /// ⚠ Replace with the real UUID from your sensor firmware.
+  /// UUID of the BLE *characteristic* that streams audio data via NOTIFY.
+  /// This is the TX/notify characteristic on the medicodevice sensor.
+  /// The second characteristic (6E400002) is RX/write — for commands.
   static const String kBleAudioNotifyCharUuid =
-      '00005678-0000-1000-8000-00805f9b34fb';
+      '6E400003-B5A3-F393-E0A9-E50E24DCCA9E';
+
+  /// UUID of the write characteristic — use this to send commands TO the sensor
+  /// e.g. start streaming, stop streaming, change sample rate, etc.
+  /// Call: characteristic.write([0x01]) to start
 
   /// Sample rate the sensor streams at (Hz).  Must match firmware setting.
   /// Common values: 8000, 16000, 22050, 44100
@@ -374,20 +379,41 @@ class AudioRecordingService extends ChangeNotifier {
   ///   );
   /// }
   /// ```
+  static String _normalizeUuid(String uuid) =>
+      uuid.replaceAll('-', '').toUpperCase();
+
   static BluetoothCharacteristic? findAudioSensorCharacteristic(
       List<BluetoothService> services) {
-    final targetService =
-        kBleAudioServiceUuid.replaceAll('-', '').toUpperCase();
-    final targetChar =
-        kBleAudioNotifyCharUuid.replaceAll('-', '').toUpperCase();
+    final targetService = _normalizeUuid(kBleAudioServiceUuid);
+    final targetChar = _normalizeUuid(kBleAudioNotifyCharUuid);
 
     for (final svc in services) {
-      if (!svc.serviceUuid.toString().toUpperCase().contains(targetService)) {
+      if (_normalizeUuid(svc.serviceUuid.toString()) != targetService) {
         continue;
       }
       for (final c in svc.characteristics) {
-        if (c.characteristicUuid.toString().toUpperCase().contains(targetChar) &&
-            c.properties.notify) {
+        if (_normalizeUuid(c.characteristicUuid.toString()) == targetChar &&
+            (c.properties.notify || c.properties.indicate)) {
+          return c;
+        }
+      }
+    }
+    return null;
+  }
+
+  static BluetoothCharacteristic? findAudioControlCharacteristic(
+      List<BluetoothService> services) {
+    final targetService = _normalizeUuid(kBleAudioServiceUuid);
+    final targetControlChar = '6E400002B5A3F393E0A9E50E24DCCA9E';
+
+    for (final svc in services) {
+      if (_normalizeUuid(svc.serviceUuid.toString()) != targetService) {
+        continue;
+      }
+      for (final c in svc.characteristics) {
+        if (_normalizeUuid(c.characteristicUuid.toString()) ==
+                targetControlChar &&
+            (c.properties.write || c.properties.writeWithoutResponse)) {
           return c;
         }
       }
