@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -316,6 +317,13 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   void _onData(List<int> bytes) {
     if (bytes.isEmpty) return;
+
+    // Binary audio packet from Audio_Stream_Device: [0xAA][PCM bytes...]
+    if (bytes[0] == 0xAA) {
+      _onAudioPacket(bytes.sublist(1));
+      return;
+    }
+
     final chunk = utf8.decode(bytes, allowMalformed: true);
     _buf.write(chunk);
     final full = _buf.toString();
@@ -326,6 +334,22 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       if (line.isNotEmpty) _parseLine(line);
     }
     if (lines.last.isNotEmpty) _buf.write(lines.last);
+  }
+
+  /// Handles raw PCM audio chunks from the BLE audio sensor.
+  /// Computes RMS amplitude and feeds it into the AUDIO chart.
+  void _onAudioPacket(List<int> pcmBytes) {
+    if (pcmBytes.length < 2) return;
+    double sumSq = 0.0;
+    for (int i = 0; i + 1 < pcmBytes.length; i += 2) {
+      int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
+      if (sample >= 0x8000) sample -= 0x10000; // sign-extend int16
+      sumSq += sample.toDouble() * sample.toDouble();
+    }
+    final rms = sqrt(sumSq / (pcmBytes.length / 2));
+    // Arduino uses 12-bit ADC (max 2048), normalise to 0–1
+    final normalized = (rms / 2048.0).clamp(0.0, 1.0);
+    _updateParam('AUDIO', normalized, 'AUDIO:${normalized.toStringAsFixed(4)}');
   }
 
   void _parseLine(String line) {

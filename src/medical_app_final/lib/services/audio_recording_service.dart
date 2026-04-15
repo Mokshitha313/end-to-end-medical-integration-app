@@ -84,8 +84,8 @@ class AudioRecordingService extends ChangeNotifier {
       '12345678-1234-1234-1234-1234567890ad';
 
   /// Sample rate the sensor streams at (Hz).  Must match firmware setting.
-  /// Common values: 8000, 16000, 22050, 44100
-  static const int kBleSampleRate = 16000;
+  /// Common values: 8000, 1000, 22050, 44100
+  static const int kBleSampleRate = 1000;
 
   /// Bit depth of each PCM sample from the sensor.
   static const int kBleBitDepth = 16;

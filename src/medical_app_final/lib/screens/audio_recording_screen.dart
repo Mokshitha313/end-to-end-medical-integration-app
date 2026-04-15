@@ -307,8 +307,6 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
                       isPlaying: isPlaying),
                   const SizedBox(height: 16),
                   _waveformCard(isRecording: isRecording, hasDraft: hasDraft),
-                  const SizedBox(height: 16),
-                  if (hasDraft) _draftCard(),
                 ],
               ),
             ),
