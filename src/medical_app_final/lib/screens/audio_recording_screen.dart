@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
@@ -38,6 +40,12 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   /// True once we have confirmed the sensor's audio characteristic exists
   /// on the connected device.  Null = not yet checked, false = not found.
   bool? _bleCharFound;
+
+  /// Control characteristic for sending start/stop commands to BLE sensor
+  BluetoothCharacteristic? _commandChar;
+
+  /// True when audio streaming is active on the BLE sensor
+  bool _isStreaming = false;
 
   BluetoothDeviceModel? get _device =>
       widget.device ?? DeviceConnectionService.instance.connectedDevice;
@@ -106,17 +114,24 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
 
     final writeChar = AudioRecordingService.findAudioControlCharacteristic(services);
     if (writeChar != null) {
+      setState(() => _commandChar = writeChar);
+      // Send start command to sensor
       try {
-        await writeChar.write([0x01], withoutResponse: false);
+        await writeChar.write(
+          utf8.encode('start'),
+          withoutResponse: false,
+        );
+        setState(() => _isStreaming = true);
       } catch (_) {
-        // If the sensor does not accept the command or the characteristic is
-        // not writable, we still continue and rely on notify mode.
+        // If the sensor does not accept the command, continue anyway
+        setState(() => _isStreaming = false);
       }
     }
 
     setState(() => _bleCharFound = true);
     await _service.startBleAudioRecording(
       notifyCharacteristic: char,
+      controlCharacteristic: writeChar,
       autoStopDuration: Duration(seconds: _selectedSeconds),
       draftLabel: draftLabel,
     );
@@ -140,10 +155,38 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   }
 
   Future<void> _stopRecording() async {
+    // Send stop command to BLE sensor if characteristic is available
+    if (_commandChar != null) {
+      try {
+        await _commandChar!.write(
+          utf8.encode('stop'),
+          withoutResponse: false,
+        );
+      } catch (e) {
+        // Continue stopping even if command fails
+        if (kDebugMode) print('Failed to send stop command: $e');
+      }
+    }
+    setState(() => _isStreaming = false);
+    setState(() => _commandChar = null);
     await _service.stopRecording();
   }
 
   Future<void> _discard() async {
+    // Send stop command to BLE sensor if characteristic is available
+    if (_commandChar != null) {
+      try {
+        await _commandChar!.write(
+          utf8.encode('stop'),
+          withoutResponse: false,
+        );
+      } catch (e) {
+        // Continue discarding even if command fails
+        if (kDebugMode) print('Failed to send stop command during discard: $e');
+      }
+    }
+    setState(() => _isStreaming = false);
+    setState(() => _commandChar = null);
     await _service.discardDraft();
     if (mounted) setState(() => _bleCharFound = null);
   }
@@ -388,7 +431,18 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
           // ── Action buttons ─────────────────────────────────────────────
           if (!_loadingPermission && !isRecording && !hasDraft)
             ElevatedButton.icon(
-              onPressed: (!_useBleSource || _device != null) ? _startRecording : null,
+              // onPressed: (!_useBleSource || _device != null) ? _startRecording : null,
+              onPressed: (){
+                if (_useBleSource && _device == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text('Connect a BLE device to use BLE audio mode.'),
+                    backgroundColor: Color(0xFFD63031),
+                    behavior: SnackBarBehavior.floating,
+                  ));
+                } else {
+                _startRecording();
+                } 
+              },
               icon: const Icon(Icons.fiber_manual_record_rounded),
               label: const Text('START',
                   style: TextStyle(fontWeight: FontWeight.bold)),

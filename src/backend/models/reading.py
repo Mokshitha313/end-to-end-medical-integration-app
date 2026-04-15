@@ -12,7 +12,7 @@ class ReadingCreate(BaseModel):
     connection_mode: str = "BLE"
     session_id: Optional[str] = None
     patient_id: Optional[str] = None
-    audio_data: Optional[str] = None  # Base64 encoded audio payload
+    audio_data: Optional[str] = None  # Base64 encoded audio payload (will be saved as WAV file)
     signal_points: Optional[List[float]] = None  # pre-computed waveform points for visualization
 
     @validator("connection_mode")
@@ -34,5 +34,5 @@ class ReadingResponse(BaseModel):
     connection_mode: str
     session_id: Optional[str] = None
     patient_id: Optional[str] = None
-    audio_data: Optional[str] = None
+    audio_file_path: Optional[str] = None  # Path to saved WAV file
     signal_points: Optional[List[float]] = None

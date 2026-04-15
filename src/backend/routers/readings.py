@@ -3,6 +3,10 @@ from datetime import datetime, timezone
 from typing import Optional, List
 from bson import ObjectId
 from bson.errors import InvalidId
+import base64
+import os
+import uuid
+import wave
 
 from database import get_database
 from models.reading import ReadingCreate, ReadingResponse
@@ -84,6 +88,34 @@ async def store_reading(
     if not reading_type and data.audio_data:
         reading_type = "AUDIO"
 
+    # Handle audio data: save as WAV file
+    audio_file_path = None
+    if data.audio_data:
+        # Create uploads directory if it doesn't exist
+        uploads_dir = os.path.join(os.getcwd(), "uploads", "audio")
+        os.makedirs(uploads_dir, exist_ok=True)
+        
+        # Decode base64 audio data
+        try:
+            audio_bytes = base64.b64decode(data.audio_data)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid base64 audio data: {str(e)}")
+        
+        # Generate unique filename
+        file_id = str(uuid.uuid4())
+        filename = f"{file_id}.wav"
+        file_path = os.path.join(uploads_dir, filename)
+        
+        # Create proper WAV file (assuming 16-bit PCM, 44100 Hz, mono)
+        # If the audio format is different, this may need adjustment
+        with wave.open(file_path, 'wb') as wav_file:
+            wav_file.setnchannels(1)  # Mono
+            wav_file.setsampwidth(2)  # 16-bit
+            wav_file.setframerate(44100)  # 44.1 kHz
+            wav_file.writeframes(audio_bytes)
+        
+        audio_file_path = f"/uploads/audio/{filename}"
+
     doc = {
         "user_id": user_id,
         "device_id": data.device_id,
@@ -95,7 +127,7 @@ async def store_reading(
         "connection_mode": data.connection_mode.upper(),
         "session_id": data.session_id,
         "patient_id": resolved_patient_id,
-        "audio_data": data.audio_data,
+        "audio_file_path": audio_file_path,
         "signal_points": data.signal_points,
     }
 
@@ -120,7 +152,7 @@ async def store_reading(
         connection_mode=data.connection_mode.upper(),
         session_id=data.session_id,
         patient_id=resolved_patient_id,
-        audio_data=data.audio_data,
+        audio_file_path=audio_file_path,
         signal_points=data.signal_points,
     )
 
@@ -281,6 +313,6 @@ def _doc_to_response(doc: dict) -> ReadingResponse:
         connection_mode=doc["connection_mode"],
         session_id=doc.get("session_id"),
         patient_id=doc.get("patient_id"),
-        audio_data=doc.get("audio_data"),
+        audio_file_path=doc.get("audio_file_path"),
         signal_points=doc.get("signal_points"),
     )

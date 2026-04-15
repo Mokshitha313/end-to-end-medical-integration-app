@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 #hi ths is main
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from database import close_mongo_connection, connect_to_mongo
 from routers import auth, devices, patients, readings, sessions
@@ -25,6 +26,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount static files for uploads
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 app.include_router(auth.router)
 app.include_router(patients.router)

@@ -69,17 +69,19 @@ class AudioRecordingService extends ChangeNotifier {
   /// UUID of the BLE GATT *service* on the audio sensor (medicodevice).
   /// Confirmed from device scan — Service 3 on the sensor.
   static const String kBleAudioServiceUuid =
-      'BDF0FF00-CAFE-BABE-DEAD-BEEF12345678';
+      '12345678-1234-1234-1234-1234567890ab';
 
   /// UUID of the BLE *characteristic* that streams audio data via NOTIFY.
   /// This is the TX/notify characteristic on the medicodevice sensor.
-  /// The second characteristic (6E400002) is RX/write — for commands.
+  /// The second characteristic (12345678-1234-1234-1234-1234567890ad) is RX/write — for commands.
   static const String kBleAudioNotifyCharUuid =
-      '6E400003-B5A3-F393-E0A9-E50E24DCCA9E';
+      '12345678-1234-1234-1234-1234567890ac';
 
   /// UUID of the write characteristic — use this to send commands TO the sensor
   /// e.g. start streaming, stop streaming, change sample rate, etc.
-  /// Call: characteristic.write([0x01]) to start
+  /// Call: characteristic.write(utf8.encode("start")) to start
+  static const String kBleAudioWriteCharUuid =
+      '12345678-1234-1234-1234-1234567890ad';
 
   /// Sample rate the sensor streams at (Hz).  Must match firmware setting.
   /// Common values: 8000, 16000, 22050, 44100
@@ -95,6 +97,7 @@ class AudioRecordingService extends ChangeNotifier {
   StreamSubscription<List<int>>? _bleAudioNotifySub;
   RandomAccessFile? _bleWavFile;
   int _blePcmBytesWritten = 0;
+  BluetoothCharacteristic? _bleControlChar;
 
   // ─── Public getters (all existing ones preserved) ────────────────────────
 
@@ -260,10 +263,14 @@ class AudioRecordingService extends ChangeNotifier {
   /// [notifyCharacteristic] – the BLE NOTIFY characteristic that the sensor
   ///   uses to send raw PCM samples (UUID = [kBleAudioNotifyCharUuid]).
   ///
+  /// [controlCharacteristic] – optional BLE WRITE characteristic for sending
+  ///   commands to the sensor (start/stop streaming).
+  ///
   /// The output is a valid WAV file stored in the same local drafts folder
   /// as microphone recordings, ready for playback and server upload.
   Future<void> startBleAudioRecording({
     required BluetoothCharacteristic notifyCharacteristic,
+    BluetoothCharacteristic? controlCharacteristic,
     required Duration autoStopDuration,
     required String draftLabel,
   }) async {
@@ -281,6 +288,7 @@ class AudioRecordingService extends ChangeNotifier {
     _autoStopDuration = autoStopDuration;
     _draftPath = await _createDraftPath(draftLabel);
     _isBleAudioMode = true;
+    _bleControlChar = controlCharacteristic;
     _resetRecordingState(draftLabel);
     _statusMessage = 'Recording from BLE audio sensor';
     notifyListeners();
@@ -404,7 +412,7 @@ class AudioRecordingService extends ChangeNotifier {
   static BluetoothCharacteristic? findAudioControlCharacteristic(
       List<BluetoothService> services) {
     final targetService = _normalizeUuid(kBleAudioServiceUuid);
-    final targetControlChar = '6E400002B5A3F393E0A9E50E24DCCA9E';
+    final targetControlChar = _normalizeUuid(kBleAudioWriteCharUuid);
 
     for (final svc in services) {
       if (_normalizeUuid(svc.serviceUuid.toString()) != targetService) {
@@ -430,11 +438,20 @@ class AudioRecordingService extends ChangeNotifier {
     _elapsedTimer?.cancel();
 
     if (_isBleAudioMode) {
-      // 1. Unsubscribe from BLE notifications
+      // 1. Send stop command to sensor if control characteristic available
+      if (_bleControlChar != null) {
+        try {
+          await _bleControlChar!.write([0x00], withoutResponse: false);
+        } catch (_) {
+          // If the sensor does not accept the stop command, continue anyway
+        }
+      }
+
+      // 2. Unsubscribe from BLE notifications
       await _bleAudioNotifySub?.cancel();
       _bleAudioNotifySub = null;
 
-      // 2. Finalise WAV header with actual PCM byte count
+      // 3. Finalise WAV header with actual PCM byte count
       if (_bleWavFile != null) {
         _writeBleWavHeader(_blePcmBytesWritten);
         await _bleWavFile!.flush();
@@ -443,6 +460,7 @@ class AudioRecordingService extends ChangeNotifier {
       }
 
       _isBleAudioMode = false;
+      _bleControlChar = null;
     } else {
       // Microphone mode
       await _amplitudeSub?.cancel();
@@ -481,6 +499,7 @@ class AudioRecordingService extends ChangeNotifier {
         await _bleWavFile?.close();
         _bleWavFile = null;
         _isBleAudioMode = false;
+        _bleControlChar = null;
       } else {
         await _recorder.cancel();
       }
