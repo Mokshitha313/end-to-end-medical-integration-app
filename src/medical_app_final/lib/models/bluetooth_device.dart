@@ -42,7 +42,9 @@ class BluetoothDeviceModel {
         nameLower.contains('medicodevice') || // ← audio sensor exact name
         nameLower.contains('medico') ||       // ← catches any medico variant
         nameLower.contains('medic') ||
-        nameLower.contains('nus');
+        nameLower.contains('nus') ||
+        nameLower.contains('audio_stream') || // ← Audio_Stream_Device
+        nameLower.contains('audio stream');
   }
 
   /// Alias kept so no other file breaks — isESP32 still works everywhere.
@@ -52,6 +54,8 @@ class BluetoothDeviceModel {
   bool get isAudioSensor {
     final nameLower = name.toLowerCase();
     return nameLower.contains('medicodevice') ||
+        nameLower.contains('audio_stream') ||
+        nameLower.contains('audio stream') ||
         (nameLower.contains('medico') && !nameLower.contains('medicare'));
   }
 

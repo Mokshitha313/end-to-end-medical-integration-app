@@ -93,7 +93,9 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         name.contains('medicodevice') ||
         name.contains('medico') ||
         name.contains('medic') ||
-        name.contains('nus');
+        name.contains('nus') ||
+        name.contains('audio_stream') ||
+        name.contains('audio stream');
 
     if (nameMatch) return true;
 
@@ -105,10 +107,11 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         .toList();
 
     return uuids.any((uuid) =>
-        uuid.contains('BDF0FF00') ||   // MedicoDevice audio sensor service
-        uuid.contains('6E400001') ||   // Nordic UART service (ESP32-MediCare)
+        uuid.contains('BDF0FF00') ||       // MedicoDevice audio sensor service
+        uuid.contains('6E400001') ||       // Nordic UART service (ESP32-MediCare)
         uuid.contains('6E400002') ||
-        uuid.contains('6E400003'));
+        uuid.contains('6E400003') ||
+        uuid.contains('12345678-1234-1234-1234-1234567890AB')); // Audio_Stream_Device
   }
 
   Future<void> _startScan() async {

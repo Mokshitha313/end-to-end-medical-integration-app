@@ -24,7 +24,7 @@ class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     deviceConnected = true;
     Serial.println("📱 BLE Connected");
-  }
+  }a
 
   void onDisconnect(BLEServer* pServer) {
     deviceConnected = false;
