@@ -106,14 +106,9 @@ async def store_reading(
         filename = f"{file_id}.wav"
         file_path = os.path.join(uploads_dir, filename)
         
-        # Create proper WAV file (assuming 16-bit PCM, 44100 Hz, mono)
-        # If the audio format is different, this may need adjustment
-        with wave.open(file_path, 'wb') as wav_file:
-            wav_file.setnchannels(1)  # Mono
-            wav_file.setsampwidth(2)  # 16-bit
-            wav_file.setframerate(44100)  # 44.1 kHz
-            wav_file.writeframes(audio_bytes)
-        
+        # Audio bytes are already a complete WAV file — save directly
+        with open(file_path, 'wb') as f:
+         f.write(audio_bytes)
         audio_file_path = f"/uploads/audio/{filename}"
 
     doc = {
