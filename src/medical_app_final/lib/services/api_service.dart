@@ -279,7 +279,7 @@ class ApiService {
     required String deviceId, required String rawValue,
     String? readingType, double? value, String? unit,
     String connectionMode = 'BLE', String? sessionId, String? patientId,
-    String? audioData,
+    String? audioData, List<double>? signalPoints,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -289,8 +289,9 @@ class ApiService {
         if (value != null) 'value': value,
         if (unit != null) 'unit': unit,
         if (sessionId != null) 'session_id': sessionId,
-        'patient_id': patientId,
+        if (patientId != null) 'patient_id': patientId,
         if (audioData != null) 'audio_data': audioData,
+        if (signalPoints != null && signalPoints.isNotEmpty) 'signal_points': signalPoints,
       };
       final res = await http.post(
         Uri.parse('$kApiBaseUrl/api/readings'),
@@ -359,6 +360,7 @@ class ApiService {
     required String fileName,
     String? patientId,
     Duration? duration,
+    List<double>? signalPoints,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -391,6 +393,7 @@ class ApiService {
         patientId: patientId,
         connectionMode: 'BLE',
         audioData: audioBase64,
+        signalPoints: signalPoints,
       );
 
       if (!storeResult.success || storeResult.data == null) {

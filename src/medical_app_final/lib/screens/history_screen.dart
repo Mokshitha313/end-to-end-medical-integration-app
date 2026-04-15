@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
-import 'dart:convert';
+import 'package:audioplayers/audioplayers.dart';
 import 'dart:math';
+import '../config.dart';
 import '../services/api_service.dart';
 import '../models/patient_model.dart';
 import 'patient_selector_screen.dart';
@@ -12,8 +13,9 @@ import 'patient_selector_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
   final PatientModel? preSelectedPatient;
+  final bool showUnassignedOnly;
 
-  const HistoryScreen({super.key, this.preSelectedPatient});
+  const HistoryScreen({super.key, this.preSelectedPatient, this.showUnassignedOnly = false});
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -32,6 +34,11 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   late TabController _tabCtrl;
 
+  // Audio playback
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _playingId;
+  bool _audioPlaying = false;
+
   // Unique types and devices extracted from data
   List<String> get _readingTypes {
     final s = <String>{};
@@ -42,54 +49,9 @@ class _HistoryScreenState extends State<HistoryScreen>
     return s.toList()..sort();
   }
 
-  // Extract waveform samples from base64 audio data
-  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
-    try {
-      final bytes = base64Decode(base64Audio);
-      if (bytes.length <= 44) return [];
-
-      // WAV file: header is 44 bytes, then PCM data follows
-      final pcmBytes = bytes.sublist(44);
-      if (pcmBytes.isEmpty) return [];
-
-      // Calculate samples per bucket for even distribution
-      final samplesPerBucket = (pcmBytes.length / 2) ~/ numSamples;
-      if (samplesPerBucket <= 0) return [];
-
-      final result = <double>[];
-
-      for (int bucket = 0; bucket < numSamples; bucket++) {
-        final start = bucket * samplesPerBucket * 2; // 2 bytes per 16-bit sample
-        final end = ((bucket + 1) * samplesPerBucket * 2).clamp(0, pcmBytes.length);
-
-        if (start >= pcmBytes.length) break;
-
-        // Calculate RMS for this bucket
-        double sumSq = 0.0;
-        int sampleCount = 0;
-
-        for (int i = start; i + 1 < end; i += 2) {
-          int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
-          if (sample >= 0x8000) sample -= 0x10000; // sign-extend to int16
-          sumSq += sample * sample;
-          sampleCount++;
-        }
-
-        if (sampleCount > 0) {
-          final rms = sqrt(sumSq / sampleCount);
-          final normalized = (rms / 32768.0).clamp(0.0, 1.0);
-          result.add(normalized);
-        }
-      }
-
-      return result;
-    } catch (e) {
-      return [];
-    }
-  }
-
   List<Map<String, dynamic>> get _filtered {
     return _readings.where((r) {
+      if (widget.showUnassignedOnly && r['patient_id'] != null) return false;
       if (_filterType   != null && r['reading_type'] != _filterType)   return false;
       if (_filterDevice != null && r['device_id']    != _filterDevice) return false;
       return true;
@@ -102,11 +64,22 @@ class _HistoryScreenState extends State<HistoryScreen>
     _selectedPatient = widget.preSelectedPatient;
     _tabCtrl = TabController(length: 2, vsync: this);
     _fetchReadings();
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _audioPlaying = state == PlayerState.playing;
+        if (state == PlayerState.completed || state == PlayerState.stopped) {
+          _playingId = null;
+          _audioPlaying = false;
+        }
+      });
+    });
   }
 
   @override
   void dispose() {
     _tabCtrl.dispose();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -149,15 +122,17 @@ class _HistoryScreenState extends State<HistoryScreen>
       appBar: AppBar(
         backgroundColor: const Color(0xFF1A8FD1),
         elevation: 0,
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.history_rounded, color: Colors.white, size: 22),
-            SizedBox(width: 10),
-            Text('Reading History',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18)),
+            const Icon(Icons.history_rounded, color: Colors.white, size: 22),
+            const SizedBox(width: 10),
+            Text(
+              widget.showUnassignedOnly ? 'Unassigned Recordings' : 'Reading History',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18),
+            ),
           ],
         ),
         actions: [
@@ -329,6 +304,44 @@ class _HistoryScreenState extends State<HistoryScreen>
     );
   }
 
+  // ── Audio helpers ─────────────────────────────────────────────────────────
+
+  Future<void> _toggleAudio(String readingId, String audioFilePath) async {
+    final url = '$kApiBaseUrl$audioFilePath';
+    if (_playingId == readingId) {
+      if (_audioPlaying) {
+        await _audioPlayer.pause();
+      } else {
+        await _audioPlayer.resume();
+      }
+    } else {
+      _playingId = readingId;
+      await _audioPlayer.play(UrlSource(url));
+    }
+  }
+
+  Widget _buildMiniWaveform(List<double> samples, Color color) {
+    return SizedBox(
+      height: 52,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: List.generate(samples.length, (i) {
+          final v = samples[i].clamp(0.0, 1.0);
+          return Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              height: 8 + v * 36,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   // ── List view ─────────────────────────────────────────────────────────────
 
   Widget _buildList() {
@@ -349,13 +362,18 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Widget _buildReadingTile(Map<String, dynamic> r, int i) {
-    final type     = (r['reading_type'] as String?) ?? 'RAW';
-    final value    = r['value'];
-    final unit     = (r['unit']      as String?) ?? '';
-    final raw      = r['raw_value']  as String? ?? '';
-    final ts       = r['timestamp']  as String? ?? '';
-    final deviceId = r['device_id']  as String? ?? '';
-    final audioData = r['audio_data'] as String?;
+    final type          = (r['reading_type'] as String?) ?? 'RAW';
+    final value         = r['value'];
+    final unit          = (r['unit']           as String?) ?? '';
+    final raw           = r['raw_value']       as String? ?? '';
+    final ts            = r['timestamp']       as String? ?? '';
+    final deviceId      = r['device_id']       as String? ?? '';
+    final audioFilePath = r['audio_file_path'] as String?;
+    final readingId     = r['id']              as String? ?? '';
+    final rawSignal     = r['signal_points'];
+    final signalPoints  = rawSignal != null
+        ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
+        : <double>[];
 
     final color = _typeColor(type);
 
@@ -459,49 +477,53 @@ class _HistoryScreenState extends State<HistoryScreen>
               ),
             ],
           ),
-          // Add waveform display for AUDIO readings
-          if (type == 'AUDIO' && audioData != null && audioData.isNotEmpty)
+          // Waveform + playback for AUDIO readings
+          if (type == 'AUDIO')
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: Builder(builder: (context) {
-                final waveformSamples = _extractWaveformFromAudio(audioData, numSamples: 40);
-                if (waveformSamples.isEmpty) return const SizedBox.shrink();
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Audio Waveform',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (signalPoints.isNotEmpty) ...[
+                    Text('Waveform',
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: color)),
+                    const SizedBox(height: 6),
+                    _buildMiniWaveform(signalPoints, color),
                     const SizedBox(height: 8),
-                    SizedBox(
-                      height: 60,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: List.generate(
-                          waveformSamples.length,
-                          (index) {
-                            final value = waveformSamples[index].clamp(0.0, 1.0);
-                            final barHeight = 8 + (value * 44);
-                            return Expanded(
-                              child: Container(
-                                margin: const EdgeInsets.symmetric(horizontal: 1),
-                                height: barHeight,
-                                decoration: BoxDecoration(
-                                  color: color,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
                   ],
-                );
-              }),
+                  if (audioFilePath != null && audioFilePath.isNotEmpty)
+                    Row(
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => _toggleAudio(readingId, audioFilePath),
+                          icon: Icon(
+                            _playingId == readingId && _audioPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _playingId == readingId && _audioPlaying
+                                ? 'Pause'
+                                : 'Play',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: color,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 8),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
             ),
         ],
       ),
@@ -539,6 +561,90 @@ class _HistoryScreenState extends State<HistoryScreen>
     }
 
     final color = _typeColor(activeType);
+
+    // AUDIO: show per-recording waveform cards instead of a duration trend
+    if (activeType == 'AUDIO') {
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        itemCount: typeData.length,
+        itemBuilder: (_, i) {
+          final rec = typeData[i];
+          final rawSignal = rec['signal_points'];
+          final samples = rawSignal != null
+              ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
+              : <double>[];
+          final recId = rec['id'] as String? ?? '';
+          final audioPath = rec['audio_file_path'] as String?;
+          String timeStr = '';
+          try {
+            final dt = DateTime.parse(rec['timestamp'] as String).toLocal();
+            timeStr = '${dt.day.toString().padLeft(2, '0')}/'
+                '${dt.month.toString().padLeft(2, '0')}/${dt.year}  '
+                '${dt.hour.toString().padLeft(2, '0')}:'
+                '${dt.minute.toString().padLeft(2, '0')}';
+          } catch (_) {}
+          final dur = rec['value'];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: color.withOpacity(0.2)),
+              boxShadow: [BoxShadow(color: color.withOpacity(0.06), blurRadius: 8, offset: const Offset(0, 3))],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Icon(Icons.graphic_eq_rounded, color: color, size: 16),
+                  const SizedBox(width: 6),
+                  Text('Recording ${i + 1}',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: color)),
+                  const Spacer(),
+                  if (dur != null)
+                    Text('${(dur as num).toStringAsFixed(0)} sec',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+                ]),
+                const SizedBox(height: 4),
+                Text(timeStr, style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                if (samples.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _buildMiniWaveform(samples, color),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('No waveform data', style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                  ),
+                if (audioPath != null && audioPath.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: () => _toggleAudio(recId, audioPath),
+                    icon: Icon(
+                      _playingId == recId && _audioPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _playingId == recId && _audioPlaying ? 'Pause' : 'Play',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: color,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      );
+    }
+
     final spots = <FlSpot>[];
     double minY = double.infinity;
     double maxY = double.negativeInfinity;

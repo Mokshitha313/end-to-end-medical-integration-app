@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -221,12 +223,14 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
     _service.setSubmitting(true);
     try {
       final bytes = await file.readAsBytes();
+      final signalPoints = _computeWaveform(bytes);
       final result = await ApiService.submitAudioRecording(
         deviceId: device.id,
         audioBytes: bytes,
         fileName: file.path.split(Platform.pathSeparator).last,
         patientId: widget.patient?.id,
         duration: _service.elapsed,
+        signalPoints: signalPoints.isNotEmpty ? signalPoints : null,
       );
 
       if (!mounted) return;
@@ -249,7 +253,9 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
         } else {
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(builder: (_) => const HistoryScreen()),
+            MaterialPageRoute(
+              builder: (_) => const HistoryScreen(showUnassignedOnly: true),
+            ),
           );
         }
       } else {
@@ -263,6 +269,35 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
       if (mounted) setState(() => _submitting = false);
       _service.setSubmitting(false);
     }
+  }
+
+  // ─── Waveform helper ──────────────────────────────────────────────────────
+
+  List<double> _computeWaveform(Uint8List wavBytes, {int numSamples = 40}) {
+    if (wavBytes.length <= 44) return [];
+    final pcmBytes = wavBytes.sublist(44);
+    if (pcmBytes.isEmpty) return [];
+    final samplesPerBucket = (pcmBytes.length / 2) ~/ numSamples;
+    if (samplesPerBucket <= 0) return [];
+    final result = <double>[];
+    for (int bucket = 0; bucket < numSamples; bucket++) {
+      final start = bucket * samplesPerBucket * 2;
+      final end = ((bucket + 1) * samplesPerBucket * 2).clamp(0, pcmBytes.length);
+      if (start >= pcmBytes.length) break;
+      double sumSq = 0.0;
+      int sampleCount = 0;
+      for (int i = start; i + 1 < end; i += 2) {
+        int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
+        if (sample >= 0x8000) sample -= 0x10000;
+        sumSq += sample * sample;
+        sampleCount++;
+      }
+      if (sampleCount > 0) {
+        final rms = sqrt(sumSq / sampleCount);
+        result.add((rms / 32768.0).clamp(0.0, 1.0));
+      }
+    }
+    return result;
   }
 
   // ─── Build ────────────────────────────────────────────────────────────────
