@@ -11,6 +11,14 @@ from routers.auth import get_current_user
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 @router.post("", response_model=SessionResponse, status_code=201)
 async def start_session(
     data: SessionCreate,
@@ -29,7 +37,7 @@ async def start_session(
     })
     if existing:
         stale_end = datetime.now(timezone.utc)
-        stale_start = existing.get("start_time")
+        stale_start = _as_utc(existing.get("start_time"))
         stale_duration = None
         if stale_start:
             stale_duration = max(0, int((stale_end - stale_start).total_seconds()))
@@ -94,7 +102,7 @@ async def end_session(
     start_time = doc.get("start_time")
     duration_seconds = data.duration_seconds
     if duration_seconds is None and start_time:
-        duration_seconds = int((now - start_time).total_seconds())
+        duration_seconds = int((now - _as_utc(start_time)).total_seconds())
     
     await db.sessions.update_one(
         {"_id": ObjectId(session_id)},
@@ -169,8 +177,8 @@ def _doc_to_response(doc: dict) -> SessionResponse:
     # Calculate duration if end_time exists but duration_seconds is not set
     duration_seconds = doc.get("duration_seconds")
     if duration_seconds is None and doc.get("end_time"):
-        start_time = doc.get("start_time")
-        end_time = doc.get("end_time")
+        start_time = _as_utc(doc.get("start_time"))
+        end_time = _as_utc(doc.get("end_time"))
         if start_time and end_time:
             duration_seconds = int((end_time - start_time).total_seconds())
     

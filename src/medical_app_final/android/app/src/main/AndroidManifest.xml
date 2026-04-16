@@ -14,10 +14,14 @@
     <!-- Microphone permission for local audio recording -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Required for backend API/audio playback outside debug/profile builds -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="medical_app"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true">
         
         <activity

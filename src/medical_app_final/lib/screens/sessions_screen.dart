@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:http/http.dart' as http;
+import '../config.dart';
 import '../services/api_service.dart';
 import '../services/recording_constants.dart';
 import '../models/patient_model.dart';
@@ -530,7 +533,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                           ),
                         ),
                         icon: const Icon(Icons.visibility_rounded, size: 16),
-                        label: const Text('View'),
+                        label: Text(widget.unassignedOnly ? 'Playback' : 'View'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1A8FD1),
                           side: BorderSide(
@@ -628,6 +631,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   bool _loading = true;
   String? _error;
 
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _playingId;
+  bool _audioPlaying = false;
+
   late TabController _tabCtrl;
   String? _selectedParam;
 
@@ -636,13 +643,70 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
     if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _audioPlaying = state == PlayerState.playing;
+        if (state == PlayerState.completed || state == PlayerState.stopped) {
+          _playingId = null;
+          _audioPlaying = false;
+        }
+      });
+    });
     _fetchReadings();
   }
 
   @override
   void dispose() {
     _tabCtrl.dispose();
+    _audioPlayer.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleAudio(String readingId, String audioFilePath) async {
+    final path = audioFilePath.trim();
+    final url = path.startsWith('http://') || path.startsWith('https://')
+        ? path
+        : '$kApiBaseUrl$path';
+
+    try {
+      if (_playingId == readingId) {
+        if (_audioPlaying) {
+          await _audioPlayer.pause();
+        } else {
+          await _audioPlayer.resume();
+        }
+        return;
+      }
+
+      _playingId = readingId;
+      // Prefer bytes playback for faster startup and fewer platform URL issues.
+      final response = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+        await _audioPlayer.play(BytesSource(response.bodyBytes));
+      } else {
+        await _audioPlayer.play(UrlSource(url));
+      }
+    } catch (_) {
+      try {
+        final response = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+          await _audioPlayer.play(BytesSource(response.bodyBytes));
+          return;
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Unable to play this audio recording.'),
+        backgroundColor: Color(0xFFD63031),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 
   Future<void> _fetchReadings() async {
@@ -787,6 +851,112 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               : 'No data for $_selectedParam',
           style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
         ),
+      );
+    }
+
+    if ((_selectedParam ?? '').toUpperCase() == 'AUDIO') {
+      final audioColor = _paramColor('AUDIO');
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        itemCount: data.length,
+        itemBuilder: (_, i) {
+          final rec = data[i];
+          final recId = rec['id'] as String? ?? '$i';
+          final audioPath = rec['audio_file_path'] as String?;
+          final rawSignal = rec['signal_points'];
+          final samples = rawSignal != null
+              ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
+              : <double>[];
+          final dur = (rec['value'] as num?)?.toDouble();
+          final ts = rec['timestamp'] as String? ?? '';
+
+          String timeLabel = ts;
+          try {
+            final dt = DateTime.parse(ts).toLocal();
+            timeLabel = '${dt.day.toString().padLeft(2, '0')}/'
+                '${dt.month.toString().padLeft(2, '0')}/${dt.year} '
+                '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+          } catch (_) {}
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: audioColor.withOpacity(0.2)),
+              boxShadow: [
+                BoxShadow(
+                  color: audioColor.withOpacity(0.06),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.graphic_eq_rounded, color: audioColor, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Recording ${i + 1}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: audioColor,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (dur != null)
+                      Text(
+                        '${dur.toStringAsFixed(0)} sec',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(timeLabel,
+                    style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                if (samples.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _buildAudioWaveform(samples, audioColor),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('No waveform data',
+                        style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                  ),
+                if (audioPath != null && audioPath.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: () => _toggleAudio(recId, audioPath),
+                    icon: Icon(
+                      _playingId == recId && _audioPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _playingId == recId && _audioPlaying ? 'Pause' : 'Play',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: audioColor,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       );
     }
 
@@ -936,6 +1106,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  Widget _buildAudioWaveform(List<double> samples, Color color) {
+    return SizedBox(
+      height: 56,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: List.generate(samples.length, (i) {
+          final v = samples[i].clamp(0.0, 1.0);
+          return Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              height: 10 + (v * 40),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   Widget _buildList() {
     final data = _paramReadings;
     if (data.isEmpty) {
@@ -1003,6 +1195,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final unit  = (r['unit'] as String?)      ?? '';
     final raw   = (r['raw_value'] as String?) ?? '';
     final ts    = (r['timestamp'] as String?) ?? '';
+    final readingId = r['id'] as String? ?? '';
+    final audioFilePath = r['audio_file_path'] as String?;
+    final rawSignal = r['signal_points'];
+    final signalPoints = rawSignal != null
+        ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
+        : <double>[];
 
     final color = _paramColor(type);
 
@@ -1067,14 +1265,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                   style: TextStyle(fontSize: 11, color: Colors.grey[400])),
             ],
           ),
-          if (type == 'AUDIO' && r['audio_data'] != null) ...[
+          if (type == 'AUDIO' && signalPoints.isNotEmpty) ...[
             const SizedBox(height: 8),
             const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
             const SizedBox(height: 4),
             SizedBox(
               height: 60,
               child: Row(
-                children: _extractWaveformFromAudio(r['audio_data'] as String).map((amp) {
+                children: signalPoints.map((amp) {
                   return Expanded(
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 1),
@@ -1087,6 +1285,25 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     ),
                   );
                 }).toList(),
+              ),
+            ),
+          ],
+          if (type == 'AUDIO' && audioFilePath != null && audioFilePath.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              onPressed: () => _toggleAudio(readingId, audioFilePath),
+              icon: Icon(
+                _playingId == readingId && _audioPlaying
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+                size: 16,
+              ),
+              label: Text(_playingId == readingId && _audioPlaying ? 'Pause' : 'Play'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: color,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
             ),
           ],
