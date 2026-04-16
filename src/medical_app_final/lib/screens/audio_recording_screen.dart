@@ -427,6 +427,9 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
     required bool hasDraft,
     required bool isPlaying,
   }) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final compactButtons = screenWidth < 390;
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -547,12 +550,30 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: _discard,
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('DISCARD'),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: compactButtons ? 18 : 20,
+                  ),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'DISCARD',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: compactButtons ? 12 : 14,
+                      ),
+                    ),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFD63031),
                     side: const BorderSide(color: Color(0xFFD63031)),
                     minimumSize: const Size(double.infinity, 48),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactButtons ? 6 : 10,
+                      vertical: 12,
+                    ),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -564,12 +585,28 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
                   onPressed: _playback,
                   icon: Icon(isPlaying
                       ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded),
-                  label: Text(isPlaying ? 'PAUSE' : 'PLAYBACK'),
+                      : Icons.play_arrow_rounded,
+                      size: compactButtons ? 18 : 20),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      isPlaying ? 'PAUSE' : 'PLAYBACK',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: compactButtons ? 12 : 14,
+                      ),
+                    ),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF1A8FD1),
                     side: const BorderSide(color: Color(0xFF1A8FD1)),
                     minimumSize: const Size(double.infinity, 48),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactButtons ? 6 : 10,
+                      vertical: 12,
+                    ),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -585,12 +622,30 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
                           height: 16,
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.cloud_upload_rounded),
-                  label: const Text('SUBMIT'),
+                      : Icon(
+                          Icons.cloud_upload_rounded,
+                          size: compactButtons ? 18 : 20,
+                        ),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'SUBMIT',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: compactButtons ? 12 : 14,
+                      ),
+                    ),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0D9E8A),
                     foregroundColor: Colors.white,
                     minimumSize: const Size(double.infinity, 48),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactButtons ? 6 : 10,
+                      vertical: 12,
+                    ),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
