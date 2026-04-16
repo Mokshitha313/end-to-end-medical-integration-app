@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -83,12 +82,19 @@ class AudioRecordingService extends ChangeNotifier {
   static const String kBleAudioWriteCharUuid =
       '12345678-1234-1234-1234-1234567890ad';
 
-  /// Sample rate the sensor streams at (Hz).  Must match firmware setting.
-  /// Common values: 8000, 1000, 22050, 44100
+  /// Sample rate the sensor streams at (Hz). Must match firmware setting.
+  /// The sensor firmware currently streams at 1000 Hz.
+  /// This is very low for speech, but the app must match it exactly.
   static const int kBleSampleRate = 1000;
 
   /// Bit depth of each PCM sample from the sensor.
   static const int kBleBitDepth = 16;
+
+  /// BLE packet marker byte inserted by the firmware before each audio chunk.
+  static const int kBlePacketMarker = 0xAA;
+
+  /// Gain shift applied to 12-bit sensor samples encoded as 16-bit PCM.
+  static const int kBleGainShift = 4;
 
   /// Number of channels (1 = mono, 2 = stereo).
   static const int kBleChannels = 1;
@@ -309,26 +315,42 @@ class AudioRecordingService extends ChangeNotifier {
   void _onBlePcmChunk(List<int> pcmBytes) {
     if (!_isRecording || !_isBleAudioMode || _bleWavFile == null) return;
 
-    // Compute RMS amplitude for live waveform visualisation
+    // Some BLE firmware sends a packet marker prefix.
+    if (pcmBytes.isNotEmpty && pcmBytes[0] == kBlePacketMarker) {
+      pcmBytes = pcmBytes.sublist(1);
+    }
+
     if (pcmBytes.length >= 2) {
+      final sampleCount = pcmBytes.length ~/ 2;
+      final scaledBytes = Uint8List(sampleCount * 2);
       double sumSq = 0.0;
-      for (int i = 0; i + 1 < pcmBytes.length; i += 2) {
+
+      for (int i = 0; i < sampleCount * 2; i += 2) {
         int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
         if (sample >= 0x8000) sample -= 0x10000; // sign-extend to int16
+
+        // BLE audio sensor sends 12-bit data packed into 16-bit samples.
+        // Boost the amplitude to use the full signed 16-bit range.
+        sample = sample << kBleGainShift;
+        if (sample > 0x7FFF) sample = 0x7FFF;
+        if (sample < -0x8000) sample = -0x8000;
+
+        scaledBytes[i] = sample & 0xFF;
+        scaledBytes[i + 1] = (sample >> 8) & 0xFF;
         sumSq += sample * sample;
       }
-      final rms = sqrt(sumSq / (pcmBytes.length / 2));
+
+      final rms = sqrt(sumSq / sampleCount);
       final normalized = (rms / 32768.0).clamp(0.0, 1.0);
 
       _currentAmplitude = normalized;
       _waveformSamples.add(normalized);
       if (_waveformSamples.length > 40) _waveformSamples.removeAt(0);
       if (normalized > _peakAmplitude) _peakAmplitude = normalized;
-    }
 
-    // Append raw PCM bytes to the WAV file (after the 44-byte header)
-    _bleWavFile!.writeFromSync(Uint8List.fromList(pcmBytes));
-    _blePcmBytesWritten += pcmBytes.length;
+      _bleWavFile!.writeFromSync(scaledBytes);
+      _blePcmBytesWritten += scaledBytes.length;
+    }
 
     notifyListeners();
   }

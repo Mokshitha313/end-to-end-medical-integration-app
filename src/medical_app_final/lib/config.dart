@@ -22,7 +22,7 @@ const bool _kIsAndroidEmulator = false;
 /// GET YOUR IP:
 ///   Linux/Mac  → Run: hostname -I
 ///   Windows    → Run: ipconfig (use IPv4 Address, e.g., 192.168.1.50)
-const String _kPhysicalDeviceIp = '10.229.163.120';
+const String _kPhysicalDeviceIp = '172.30.241.198';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // API BASE URL (calculated based on platform)

@@ -203,7 +203,7 @@ class ApiService {
     try {
       final body = <String, dynamic>{
         'device_id': deviceId,
-        if (patientId != null) 'patient_id': patientId,
+        'patient_id': patientId,
         if (sessionName != null) 'session_name': sessionName,
       };
       final res = await http.post(
@@ -289,7 +289,7 @@ class ApiService {
         if (value != null) 'value': value,
         if (unit != null) 'unit': unit,
         if (sessionId != null) 'session_id': sessionId,
-        if (patientId != null) 'patient_id': patientId,
+        'patient_id': patientId,
         if (audioData != null) 'audio_data': audioData,
         if (signalPoints != null && signalPoints.isNotEmpty) 'signal_points': signalPoints,
       };
@@ -361,6 +361,7 @@ class ApiService {
     String? patientId,
     Duration? duration,
     List<double>? signalPoints,
+    String connectionMode = 'BLE',
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
@@ -391,7 +392,7 @@ class ApiService {
         unit: duration != null ? 'sec' : null,
         sessionId: sessionId,
         patientId: patientId,
-        connectionMode: 'BLE',
+        connectionMode: connectionMode,
         audioData: audioBase64,
         signalPoints: signalPoints,
       );
