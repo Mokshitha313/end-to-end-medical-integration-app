@@ -31,10 +31,12 @@ async def store_reading(
     if not device_doc:
         raise HTTPException(status_code=404, detail="Device not registered")
 
-    if device_doc.get("connection_type", "BLE").upper() != data.connection_mode.upper():
-        # allow BLE/WIFI to be updated later, but warn mismatch
-        if data.connection_mode.upper() not in {"BLE", "WIFI"}:
-            raise HTTPException(status_code=400, detail="connection_mode must be BLE or WIFI")
+    connection_mode = data.connection_mode.upper()
+    if connection_mode not in {"BLE", "WIFI", "MIC"}:
+        raise HTTPException(status_code=400, detail="connection_mode must be BLE, WIFI, or MIC")
+
+    if connection_mode in {"BLE", "WIFI"} and device_doc.get("connection_type", "BLE").upper() != connection_mode:
+        raise HTTPException(status_code=400, detail="connection_mode must match the registered device connection type")
 
     session_doc = None
     session_oid = None

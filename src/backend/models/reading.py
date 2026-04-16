@@ -17,8 +17,8 @@ class ReadingCreate(BaseModel):
 
     @validator("connection_mode")
     def validate_connection_mode(cls, v):
-        if v.upper() not in {"BLE", "WIFI"}:
-            raise ValueError("connection_mode must be BLE or WIFI")
+        if v.upper() not in {"BLE", "WIFI", "MIC"}:
+            raise ValueError("connection_mode must be BLE, WIFI, or MIC")
         return v.upper()
 
 

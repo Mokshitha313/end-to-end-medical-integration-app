@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -222,6 +221,25 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
     setState(() => _submitting = true);
     _service.setSubmitting(true);
     try {
+      // For unassigned patients, ensure the device is registered first
+      if (widget.patient == null) {
+        final registerResult = await ApiService.registerDevice(
+          deviceId: device.id,
+          deviceName: device.name,
+        );
+        if (!registerResult.success) {
+          // If already registered, continue; otherwise, show error
+          if (!registerResult.error!.contains('already registered')) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(registerResult.error ?? 'Failed to register device'),
+              backgroundColor: const Color(0xFFD63031),
+              behavior: SnackBarBehavior.floating,
+            ));
+            return;
+          }
+        }
+      }
+
       final bytes = await file.readAsBytes();
       final signalPoints = _computeWaveform(bytes);
       final result = await ApiService.submitAudioRecording(
@@ -231,6 +249,7 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
         patientId: widget.patient?.id,
         duration: _service.elapsed,
         signalPoints: signalPoints.isNotEmpty ? signalPoints : null,
+        connectionMode: _useBleSource ? 'BLE' : 'MIC',
       );
 
       if (!mounted) return;
