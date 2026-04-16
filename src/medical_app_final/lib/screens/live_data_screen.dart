@@ -920,10 +920,6 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   Widget _buildCommandRow() {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _isRecording ? _buildStopButton() : _buildStartButton(),
-      const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: _cmdButton('STATUS', Icons.info_outline_rounded, const Color(0xFF1A8FD1))),
-      ]),
     ]);
   }
 

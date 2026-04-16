@@ -421,6 +421,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 deviceName: deviceName,
                 startLabel: startLabel,
                 params:     params,
+                unassignedOnly: widget.unassignedOnly,
               ),
             ),
           ),
@@ -529,6 +530,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                               deviceName: deviceName,
                               startLabel: startLabel,
                               params:     params,
+                              unassignedOnly: widget.unassignedOnly,
                             ),
                           ),
                         ),
@@ -612,6 +614,7 @@ class SessionDetailScreen extends StatefulWidget {
   final String deviceName;
   final String startLabel;
   final List<String> params;
+  final bool unassignedOnly;
 
   const SessionDetailScreen({
     super.key,
@@ -619,6 +622,7 @@ class SessionDetailScreen extends StatefulWidget {
     required this.deviceName,
     required this.startLabel,
     required this.params,
+    this.unassignedOnly = false,
   });
 
   @override
@@ -640,10 +644,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   late TabController _tabCtrl;
   String? _selectedParam;
 
+  bool get _isAudioNamedUnassignedSession {
+    if (!widget.unassignedOnly) return false;
+    return widget.deviceName.trim().toLowerCase().startsWith('audio');
+  }
+
+  bool get _showChartsTab => !_isAudioNamedUnassignedSession;
+
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(length: _showChartsTab ? 2 : 1, vsync: this);
     if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
     _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -772,10 +783,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           indicatorColor: Colors.white,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white60,
-          tabs: const [
-            Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
-            Tab(icon: Icon(Icons.list_rounded),       text: 'Readings'),
-          ],
+          tabs: _showChartsTab
+              ? const [
+                  Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+                  Tab(icon: Icon(Icons.list_rounded),       text: 'Readings'),
+                ]
+              : const [
+                  Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
+                ],
         ),
       ),
       body: _loading
@@ -784,11 +799,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               ? _buildError()
               : Column(
                   children: [
-                    _buildParamSelector(),
+                    if (_showChartsTab) _buildParamSelector(),
                     Expanded(
                       child: TabBarView(
                         controller: _tabCtrl,
-                        children: [_buildChart(), _buildList()],
+                        children: _showChartsTab
+                            ? [_buildChart(), _buildList()]
+                            : [_buildList()],
                       ),
                     ),
                   ],
@@ -1346,7 +1363,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               style: TextStyle(fontSize: 11, color: Colors.grey[500]),
             ),
           ],
-          if (type == 'AUDIO' && audioFilePath != null && audioFilePath.isNotEmpty) ...[
+          if (audioFilePath != null && audioFilePath.isNotEmpty) ...[
             const SizedBox(height: 8),
             ElevatedButton.icon(
               onPressed: () => _toggleAudio(readingId, audioFilePath),
@@ -1356,7 +1373,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     : Icons.play_arrow_rounded,
                 size: 16,
               ),
-              label: Text(_playingId == readingId && _audioPlaying ? 'Pause' : 'Play'),
+              label: Text(_playingId == readingId && _audioPlaying ? 'Pause' : 'Playback'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: color,
                 foregroundColor: Colors.white,
