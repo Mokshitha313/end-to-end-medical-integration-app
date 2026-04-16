@@ -634,6 +634,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   final AudioPlayer _audioPlayer = AudioPlayer();
   String? _playingId;
   bool _audioPlaying = false;
+  Duration _audioPosition = Duration.zero;
+  Duration _audioDuration = Duration.zero;
 
   late TabController _tabCtrl;
   String? _selectedParam;
@@ -650,8 +652,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         if (state == PlayerState.completed || state == PlayerState.stopped) {
           _playingId = null;
           _audioPlaying = false;
+          _audioPosition = Duration.zero;
+          _audioDuration = Duration.zero;
         }
       });
+    });
+    _audioPlayer.onPositionChanged.listen((position) {
+      if (!mounted) return;
+      setState(() => _audioPosition = position);
+    });
+    _audioPlayer.onDurationChanged.listen((duration) {
+      if (!mounted) return;
+      setState(() => _audioDuration = duration);
     });
     _fetchReadings();
   }
@@ -680,6 +692,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       }
 
       _playingId = readingId;
+        _audioPosition = Duration.zero;
+        _audioDuration = Duration.zero;
       // Prefer bytes playback for faster startup and fewer platform URL issues.
       final response = await http
           .get(Uri.parse(url))
@@ -921,13 +935,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     style: TextStyle(fontSize: 11, color: Colors.grey[400])),
                 if (samples.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  _buildAudioWaveform(samples, audioColor),
+                  _buildAudioWaveform(samples, audioColor,
+                      readingId: recId, height: 56),
                 ] else
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text('No waveform data',
                         style: TextStyle(fontSize: 11, color: Colors.grey[400])),
                   ),
+                if (_playingId == recId) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '${_formatDuration(_audioPosition)} / ${_formatDuration(_audioDuration)}',
+                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                  ),
+                ],
                 if (audioPath != null && audioPath.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   ElevatedButton.icon(
@@ -1106,24 +1128,69 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildAudioWaveform(List<double> samples, Color color) {
+  String _formatDuration(Duration d) {
+    final minutes = d.inMinutes.toString().padLeft(2, '0');
+    final seconds = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  double _playbackProgressFor(String readingId) {
+    if (_playingId != readingId) return 0.0;
+    final totalMs = _audioDuration.inMilliseconds;
+    if (totalMs <= 0) return 0.0;
+    final progress = _audioPosition.inMilliseconds / totalMs;
+    return progress.clamp(0.0, 1.0);
+  }
+
+  Widget _buildAudioWaveform(
+    List<double> samples,
+    Color color, {
+    required String readingId,
+    double height = 56,
+  }) {
+    final progress = _playbackProgressFor(readingId);
     return SizedBox(
-      height: 56,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: List.generate(samples.length, (i) {
-          final v = samples[i].clamp(0.0, 1.0);
-          return Expanded(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1),
-              height: 10 + (v * 40),
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
+      height: height,
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          return Stack(
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: List.generate(samples.length, (i) {
+                  final v = samples[i].clamp(0.0, 1.0);
+                  final barProgress = samples.length <= 1
+                      ? progress
+                      : i / (samples.length - 1);
+                  final isPlayed = barProgress <= progress;
+                  return Expanded(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      height: 8 + (v * (height - 10)),
+                      decoration: BoxDecoration(
+                        color: isPlayed ? color : color.withOpacity(0.28),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  );
+                }),
               ),
-            ),
+              if (_playingId == readingId)
+                Positioned(
+                  left: constraints.maxWidth * progress,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 2,
+                    decoration: BoxDecoration(
+                      color: color.withOpacity(0.9),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+            ],
           );
-        }),
+        },
       ),
     );
   }
@@ -1269,23 +1336,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             const SizedBox(height: 8),
             const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
             const SizedBox(height: 4),
-            SizedBox(
-              height: 60,
-              child: Row(
-                children: signalPoints.map((amp) {
-                  return Expanded(
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 1),
-                      decoration: BoxDecoration(
-                        color: color.withOpacity(0.3),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                      height: amp * 60,
-                      alignment: Alignment.bottomCenter,
-                    ),
-                  );
-                }).toList(),
-              ),
+            _buildAudioWaveform(signalPoints, color,
+                readingId: readingId, height: 60),
+          ],
+          if (type == 'AUDIO' && _playingId == readingId) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${_formatDuration(_audioPosition)} / ${_formatDuration(_audioDuration)}',
+              style: TextStyle(fontSize: 11, color: Colors.grey[500]),
             ),
           ],
           if (type == 'AUDIO' && audioFilePath != null && audioFilePath.isNotEmpty) ...[
