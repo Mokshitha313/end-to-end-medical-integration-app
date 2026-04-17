@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../models/bluetooth_device.dart';
 import 'connect_device_screen.dart';
 import 'package:flutter/foundation.dart';
@@ -75,43 +76,12 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     }
   }
 
-  /// Returns true if a raw scan result is from a medical device.
-  /// Checks BOTH the device name AND the advertised service UUIDs.
-  /// The UUID check is the KEY fix — Android often omits the device name
-  /// from advertisement packets, so name-only checks silently drop devices.
-  bool _isMedicalScanResult(ScanResult result) {
-    // Check 1 — name based (works when name is present in the packet)
-    final name = (result.device.platformName.isNotEmpty
-            ? result.device.platformName
-            : result.advertisementData.advName)
-        .toLowerCase();
-
-    final nameMatch = name.contains('esp32') ||
-        name.contains('esp') ||
-        name.contains('arduino') ||
-        name.contains('medicare') ||
-        name.contains('medicodevice') ||
-        name.contains('medico') ||
-        name.contains('medic') ||
-        name.contains('nus') ||
-        name.contains('audio_stream') ||
-        name.contains('audio stream');
-
-    if (nameMatch) return true;
-
-    // Check 2 — service UUID based (fallback when name is missing/empty)
-    // Android BLE frequently sends advertisement packets without the device
-    // name. Matching on the known service UUID guarantees we still catch it.
-    final uuids = result.advertisementData.serviceUuids
-        .map((u) => u.toString().toUpperCase())
-        .toList();
-
-    return uuids.any((uuid) =>
-        uuid.contains('BDF0FF00') ||       // MedicoDevice audio sensor service
-        uuid.contains('6E400001') ||       // Nordic UART service (ESP32-MediCare)
-        uuid.contains('6E400002') ||
-        uuid.contains('6E400003') ||
-        uuid.contains('12345678-1234-1234-1234-1234567890AB')); // Audio_Stream_Device
+  Future<bool> _ensureBluetoothPermissions() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
+    final scan    = await Permission.bluetoothScan.request();
+    final connect = await Permission.bluetoothConnect.request();
+    final loc     = await Permission.locationWhenInUse.request();
+    return scan.isGranted && connect.isGranted && loc.isGranted;
   }
 
   Future<void> _startScan() async {
@@ -124,6 +94,14 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
     if (!_isBluetoothOn) {
       setState(() {
         _errorMessage = 'Please turn on Bluetooth first';
+      });
+      return;
+    }
+
+    final permOk = await _ensureBluetoothPermissions();
+    if (!permOk) {
+      setState(() {
+        _errorMessage = 'Bluetooth & Location permissions are required to scan.';
       });
       return;
     }
@@ -146,10 +124,8 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
         for (final result in results) {
           final deviceId = result.device.remoteId.str;
           if (!_deviceIds.contains(deviceId)) {
-            // Use raw ScanResult for filtering (has service UUIDs + name)
-            // then build the model only for devices that pass
-            if (_isMedicalScanResult(result) && mounted) {
-              final device = BluetoothDeviceModel.fromScanResult(result);
+            final device = BluetoothDeviceModel.fromScanResult(result);
+            if (device.isMedicalDevice && mounted) {
               setState(() {
                 _deviceIds.add(deviceId);
                 _devices.add(device);
