@@ -7,7 +7,6 @@ import 'package:wifi_iot/wifi_iot.dart';
 
 import '../models/wifi_device_model.dart';
 import '../services/device_connection_service.dart';
-import '../services/wifi_connection_service.dart';
 import '../main.dart' show DashboardPage;
 
 const _kDefaultPort = 80;
@@ -126,24 +125,8 @@ class _WifiConnectScreenState extends State<WifiConnectScreen> {
         return;
       }
 
-      // Step 2 — connect to device at the fixed AP gateway IP
-      const deviceIp   = _kApGateway;
-      const devicePort = _kDefaultPort;
-
-      // Step 3 — TCP connect to the device
-      final tcpOk = await WifiConnectionService.instance.connect(deviceIp, devicePort);
-
-      if (!mounted) return;
-
-      if (!tcpOk) {
-        setState(() {
-          _error = 'Joined "$ssid" but could not reach device at $deviceIp:$devicePort.';
-          _isConnecting = false; _connectingTo = null;
-        });
-        return;
-      }
-
-      final device = WifiDeviceModel(name: ssid, ip: deviceIp, port: devicePort);
+      // Mark as WiFi connected — TCP to the medical device happens lazily in Live Data screen
+      final device = WifiDeviceModel(name: ssid, ip: _kApGateway, port: _kDefaultPort);
       await DeviceConnectionService.instance.registerWifiConnection(device);
 
       if (!mounted) return;
