@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -335,6 +335,9 @@ class _SessionsScreenState extends State<SessionsScreen> {
   Widget _buildSessionCard(Map<String, dynamic> session) {
     final sessionId   = (session['id'] ?? session['session_id'])?.toString() ?? '';
     final deviceName  = (session['session_name'] ?? session['device_name'] ?? session['device_id']) as String? ?? 'Unknown';
+    final sessionNameLower = deviceName.trim().toLowerCase();
+    final isAudioOrUnassignedNamed =
+        sessionNameLower.startsWith('audio') || sessionNameLower.startsWith('unassigned');
     final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
     final notes = (session['notes'] as String?) ?? '';
     final durationFromNotes = RegExp(r'Duration:\s*(\d+)s', caseSensitive: false)
@@ -420,7 +423,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 sessionId:  sessionId,
                 deviceName: deviceName,
                 startLabel: startLabel,
+                startTimeStr: startStr,
+                endTimeStr: endStr ?? '',
                 params:     params,
+                initialTabIndex: widget.unassignedOnly && isAudioOrUnassignedNamed ? 2 : 0,
                 unassignedOnly: widget.unassignedOnly,
               ),
             ),
@@ -529,13 +535,20 @@ class _SessionsScreenState extends State<SessionsScreen> {
                               sessionId:  sessionId,
                               deviceName: deviceName,
                               startLabel: startLabel,
+                              startTimeStr: startStr,
+                              endTimeStr: endStr ?? '',
                               params:     params,
+                              initialTabIndex: widget.unassignedOnly && isAudioOrUnassignedNamed ? 2 : 0,
                               unassignedOnly: widget.unassignedOnly,
                             ),
                           ),
                         ),
                         icon: const Icon(Icons.visibility_rounded, size: 16),
-                        label: Text(widget.unassignedOnly ? 'Playback' : 'View'),
+                        label: Text(
+                          widget.unassignedOnly && isAudioOrUnassignedNamed
+                              ? 'Playback'
+                              : 'View',
+                        ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1A8FD1),
                           side: BorderSide(
@@ -613,15 +626,21 @@ class SessionDetailScreen extends StatefulWidget {
   final String sessionId;
   final String deviceName;
   final String startLabel;
+  final String startTimeStr;  // ISO format start time for time-window matching
+  final String endTimeStr;
   final List<String> params;
   final bool unassignedOnly;
+  final int initialTabIndex;
 
   const SessionDetailScreen({
     super.key,
     required this.sessionId,
     required this.deviceName,
     required this.startLabel,
+    required this.startTimeStr,
+    required this.endTimeStr,
     required this.params,
+    this.initialTabIndex = 0,
     this.unassignedOnly = false,
   });
 
@@ -640,21 +659,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   bool _audioPlaying = false;
   Duration _audioPosition = Duration.zero;
   Duration _audioDuration = Duration.zero;
+  Future<Map<String, dynamic>?>? _latestDeviceAudioFuture;
+  final Map<String, Future<List<double>>> _samplesFutureByReadingId = {};
 
   late TabController _tabCtrl;
   String? _selectedParam;
 
-  bool get _isAudioNamedUnassignedSession {
+  bool get _isUnassignedNamedSession {
     if (!widget.unassignedOnly) return false;
-    return widget.deviceName.trim().toLowerCase().startsWith('audio');
+    return widget.deviceName.trim().toLowerCase().startsWith('unassigned');
   }
 
-  bool get _showChartsTab => !_isAudioNamedUnassignedSession;
+  bool get _showChartsTab => !widget.unassignedOnly || _isUnassignedNamedSession;
+
+  bool get _showLiveAnalysisTab => widget.unassignedOnly && _isUnassignedNamedSession;
+
+  int get _tabCount => _showLiveAnalysisTab ? 3 : (_showChartsTab ? 2 : 1);
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: _showChartsTab ? 2 : 1, vsync: this);
+    final initialIndex = widget.initialTabIndex.clamp(0, _tabCount - 1);
+    _tabCtrl = TabController(length: _tabCount, vsync: this, initialIndex: initialIndex);
     if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
     _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -739,10 +765,118 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final result = await ApiService.getSessionReadings(widget.sessionId);
     if (!mounted) return;
     if (result.success) {
-      setState(() { _readings = result.data!; _loading = false; });
+      setState(() {
+        _readings = result.data!;
+        _loading = false;
+        _latestDeviceAudioFuture = _fetchLatestDeviceAudioReading();
+        _samplesFutureByReadingId.clear();
+      });
     } else {
       setState(() { _error = result.error; _loading = false; });
     }
+  }
+
+  Future<List<double>> _samplesFutureFor(Map<String, dynamic> rec) {
+    final recId = rec['id'] as String? ?? '';
+    if (recId.isEmpty) {
+      return _resolveLiveAnalysisSamples(rec);
+    }
+    return _samplesFutureByReadingId.putIfAbsent(
+      recId,
+      () => _resolveLiveAnalysisSamples(rec),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _fetchLatestDeviceAudioReading() async {
+    final deviceId = _readings.isNotEmpty
+        ? (_readings.first['device_id'] as String?)
+        : null;
+    if (deviceId == null || deviceId.isEmpty) return null;
+
+    DateTime? sessionStartTime;
+    DateTime? sessionEndTime;
+    try {
+      if (widget.startTimeStr.isNotEmpty) {
+        sessionStartTime = DateTime.parse(widget.startTimeStr).toUtc();
+      }
+    } catch (_) {}
+    try {
+      if (widget.endTimeStr.isNotEmpty) {
+        sessionEndTime = DateTime.parse(widget.endTimeStr).toUtc();
+      }
+    } catch (_) {}
+
+    if (sessionStartTime == null) return null;
+    final startTime = sessionStartTime;
+
+    final startAfter = sessionStartTime.subtract(const Duration(minutes: 1));
+    final endBefore = (sessionEndTime ?? sessionStartTime)
+        .add(const Duration(minutes: 10));
+
+    Future<Map<String, dynamic>?> pickClosest(List<Map<String, dynamic>> rows) async {
+      final viable = rows.where((rec) => _resolveAudioPathFromReading(rec) != null).toList();
+      if (viable.isEmpty) return null;
+
+      Map<String, dynamic>? closestAfterEnd;
+      int? bestAfterEndDeltaMs;
+      Map<String, dynamic>? closestOverall;
+      int? bestOverallDeltaMs;
+
+      for (final rec in viable) {
+        final tsStr = rec['timestamp'] as String?;
+        if (tsStr == null) continue;
+        try {
+          final ts = DateTime.parse(tsStr).toUtc();
+          final overallDelta = ts.difference(startTime).inMilliseconds.abs();
+          if (bestOverallDeltaMs == null || overallDelta < bestOverallDeltaMs) {
+            bestOverallDeltaMs = overallDelta;
+            closestOverall = rec;
+          }
+
+          final endTime = sessionEndTime;
+          if (endTime != null && ts.isAfter(endTime)) {
+            final afterEndDelta = ts.difference(endTime).inMilliseconds;
+            if (bestAfterEndDeltaMs == null || afterEndDelta < bestAfterEndDeltaMs) {
+              bestAfterEndDeltaMs = afterEndDelta;
+              closestAfterEnd = rec;
+            }
+          }
+        } catch (_) {}
+      }
+
+      return closestAfterEnd ?? closestOverall ?? viable.first;
+    }
+
+    final bleResult = await ApiService.getReadings(
+      deviceId: deviceId,
+      readingType: 'AUDIO',
+      connectionMode: 'BLE',
+      audioOnly: true,
+      startDate: startAfter.toIso8601String(),
+      endDate: endBefore.toIso8601String(),
+      limit: 50,
+      skip: 0,
+    );
+    if (bleResult.success && bleResult.data != null && bleResult.data!.isNotEmpty) {
+      final match = await pickClosest(bleResult.data!);
+      if (match != null) return match;
+    }
+
+    final anyResult = await ApiService.getReadings(
+      deviceId: deviceId,
+      readingType: 'AUDIO',
+      audioOnly: true,
+      startDate: startAfter.toIso8601String(),
+      endDate: endBefore.toIso8601String(),
+      limit: 50,
+      skip: 0,
+    );
+    if (anyResult.success && anyResult.data != null && anyResult.data!.isNotEmpty) {
+      final match = await pickClosest(anyResult.data!);
+      if (match != null) return match;
+    }
+
+    return null;
   }
 
   List<String> get _availableParams {
@@ -783,14 +917,20 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           indicatorColor: Colors.white,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white60,
-          tabs: _showChartsTab
+          tabs: _showLiveAnalysisTab
               ? const [
                   Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
-                  Tab(icon: Icon(Icons.list_rounded),       text: 'Readings'),
-                ]
-              : const [
                   Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
-                ],
+                  Tab(icon: Icon(Icons.graphic_eq_rounded), text: 'Live Analysis'),
+                ]
+              : _showChartsTab
+                  ? const [
+                      Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+                      Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
+                    ]
+                  : const [
+                      Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
+                    ],
         ),
       ),
       body: _loading
@@ -803,9 +943,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     Expanded(
                       child: TabBarView(
                         controller: _tabCtrl,
-                        children: _showChartsTab
-                            ? [_buildChart(), _buildList()]
-                            : [_buildList()],
+                        children: _showLiveAnalysisTab
+                            ? [_buildChart(), _buildList(), _buildLiveAnalysis()]
+                            : _showChartsTab
+                                ? [_buildChart(), _buildList()]
+                                : [_buildList()],
                       ),
                     ),
                   ],
@@ -1212,6 +1354,449 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  Widget _buildSignalChart(List<double> samples, Color color) {
+    if (samples.isEmpty) {
+      return const Center(
+        child: Text(
+          'No graph data',
+          style: TextStyle(color: Color(0xFF5E7A99), fontSize: 12),
+        ),
+      );
+    }
+
+    final spots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+    for (int i = 0; i < samples.length; i++) {
+      final v = samples[i].clamp(0.0, 1.0);
+      spots.add(FlSpot(i.toDouble(), v));
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+    }
+    final pad = ((maxY - minY) * 0.15).clamp(0.05, double.infinity);
+
+    return LineChart(
+      LineChartData(
+        gridData: FlGridData(
+          show: true,
+          drawVerticalLine: false,
+          getDrawingHorizontalLine: (_) => FlLine(
+            color: Colors.grey.withOpacity(0.14),
+            strokeWidth: 1,
+          ),
+        ),
+        titlesData: const FlTitlesData(
+          leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        ),
+        borderData: FlBorderData(
+          show: true,
+          border: Border.all(color: Colors.grey.withOpacity(0.18), width: 1),
+        ),
+        minY: minY - pad,
+        maxY: maxY + pad,
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: true,
+            color: color,
+            barWidth: 2.5,
+            dotData: const FlDotData(show: false),
+            belowBarData: BarAreaData(show: true, color: color.withOpacity(0.10)),
+          ),
+        ],
+        lineTouchData: const LineTouchData(enabled: false),
+      ),
+    );
+  }
+
+  Widget _buildLiveAnalysis() {
+    final audioReadings = _readings.where((r) {
+      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
+      return type == 'AUDIO' || (r['audio_file_path'] as String?)?.isNotEmpty == true;
+    }).toList();
+
+    final viableReadings = audioReadings.where((r) {
+      final rawSignal = r['signal_points'];
+      final hasSignal = rawSignal is List && rawSignal.isNotEmpty;
+      return hasSignal || _resolveAudioPathFromReading(r) != null;
+    }).toList();
+
+    if (audioReadings.isEmpty || viableReadings.isEmpty) {
+      return FutureBuilder<Map<String, dynamic>?>(
+        future: _latestDeviceAudioFuture,
+        builder: (context, snapshot) {
+          final fallback = snapshot.data;
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+          }
+          if (fallback == null) {
+            return const Center(
+              child: Text(
+                'No matching audio found for this session window',
+                style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
+              ),
+            );
+          }
+          return _buildFallbackDeviceAudio(fallback);
+        },
+      );
+    }
+
+    final selected = viableReadings.first;
+    return FutureBuilder<List<double>>(
+      future: _samplesFutureFor(selected),
+      builder: (context, snapshot) {
+        final recId = selected['id'] as String? ?? 'live-analysis';
+        final audioPath = _resolveAudioPathFromReading(selected);
+        final dur = (selected['value'] as num?)?.toDouble();
+        final ts = selected['timestamp'] as String? ?? '';
+        final color = _paramColor('AUDIO');
+
+        String timeLabel = ts;
+        try {
+          final dt = DateTime.parse(ts).toLocal();
+          timeLabel = '${dt.day.toString().padLeft(2, '0')}/'
+              '${dt.month.toString().padLeft(2, '0')}/${dt.year} '
+              '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        } catch (_) {}
+
+        final samples = snapshot.data ?? const <double>[];
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: color.withOpacity(0.2)),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withOpacity(0.06),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.graphic_eq_rounded, color: color, size: 16),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Live Analysis',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: color,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (dur != null)
+                        Text(
+                          '${dur.toStringAsFixed(0)} sec',
+                          style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(timeLabel, style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                  if (snapshot.connectionState == ConnectionState.waiting) ...[
+                    const SizedBox(height: 12),
+                    const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  ] else ...[
+                    const SizedBox(height: 10),
+                    _buildAudioWaveform(
+                      samples,
+                      color,
+                      readingId: recId,
+                      height: 56,
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 180,
+                      child: _buildSignalChart(samples, color),
+                    ),
+                    if (_playingId == recId) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '${_formatDuration(_audioPosition)} / ${_formatDuration(_audioDuration)}',
+                        style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                      ),
+                    ],
+                  ],
+                  if (audioPath != null && audioPath.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: () => _toggleAudio(recId, audioPath),
+                      icon: Icon(
+                        _playingId == recId && _audioPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: color,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildFallbackDeviceAudio(Map<String, dynamic> selected) {
+    return FutureBuilder<List<double>>(
+      future: _samplesFutureFor(selected),
+      builder: (context, snapshot) {
+        final recId = selected['id'] as String? ?? 'latest-device-audio';
+        final audioPath = _resolveAudioPathFromReading(selected);
+        final dur = (selected['value'] as num?)?.toDouble();
+        final ts = selected['timestamp'] as String? ?? '';
+        final color = _paramColor('AUDIO');
+
+        String timeLabel = ts;
+        try {
+          final dt = DateTime.parse(ts).toLocal();
+          timeLabel = '${dt.day.toString().padLeft(2, '0')}/'
+              '${dt.month.toString().padLeft(2, '0')}/${dt.year} '
+              '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        } catch (_) {}
+
+        final samples = snapshot.data ?? const <double>[];
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: color.withOpacity(0.2)),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withOpacity(0.06),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.graphic_eq_rounded, color: color, size: 16),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Matched Audio',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: color,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (dur != null)
+                        Text(
+                          '${dur.toStringAsFixed(0)} sec',
+                          style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This session has no embedded audio; showing the matched recording from the same session time window.',
+                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(timeLabel, style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                  if (snapshot.connectionState == ConnectionState.waiting) ...[
+                    const SizedBox(height: 12),
+                    const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  ] else ...[
+                    const SizedBox(height: 10),
+                    _buildAudioWaveform(
+                      samples,
+                      color,
+                      readingId: recId,
+                      height: 56,
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 180,
+                      child: _buildSignalChart(samples, color),
+                    ),
+                  ],
+                  if (audioPath != null && audioPath.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: () => _toggleAudio(recId, audioPath),
+                      icon: Icon(
+                        _playingId == recId && _audioPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: color,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  String? _resolveAudioPathFromReading(Map<String, dynamic> rec) {
+    final direct = (rec['audio_file_path'] as String?)?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+
+    final raw = (rec['raw_value'] as String?)?.trim() ?? '';
+    if (raw.isEmpty) return null;
+
+    final filename = raw.split('/').last;
+    if (filename.toLowerCase().endsWith('.wav')) {
+      return '/uploads/audio/$filename';
+    }
+
+    // Legacy records may store only UUID-like name without extension.
+    final uuidLike = RegExp(r'^[a-fA-F0-9-]{16,}$').hasMatch(filename);
+    if (uuidLike) {
+      return '/uploads/audio/$filename.wav';
+    }
+
+    // Numeric or arbitrary sensor strings are not audio filenames.
+    return null;
+  }
+
+  Future<List<double>> _resolveLiveAnalysisSamples(Map<String, dynamic> rec) async {
+    // First, try stored signal_points
+    final rawSignal = rec['signal_points'];
+    if (rawSignal is List && rawSignal.isNotEmpty) {
+      return rawSignal.map((e) => (e as num).toDouble()).toList();
+    }
+
+    final audioPath = _resolveAudioPathFromReading(rec);
+    if (audioPath != null && audioPath.isNotEmpty) {
+      final waveform = await _fetchWaveformFromUrl(audioPath);
+      if (waveform.isNotEmpty) return waveform;
+    }
+
+    return <double>[];
+  }
+
+  Future<List<double>> _fetchWaveformFromUrl(String audioPath) async {
+    try {
+      final path = audioPath.trim();
+      final url = path.startsWith('http://') || path.startsWith('https://')
+          ? path
+          : '$kApiBaseUrl$path';
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        return <double>[];
+      }
+      final waveform = _extractWaveformFromWavBytes(response.bodyBytes);
+      return waveform;
+    } catch (_) {
+      return <double>[];
+    }
+  }
+
+  List<double> _extractWaveformFromWavBytes(Uint8List wavBytes, {int numSamples = 40}) {
+    List<double> decodeAsPcm(List<int> pcmBytes, int frameSize) {
+      if (pcmBytes.isEmpty) return const <double>[];
+      final samplesPerBucket = (pcmBytes.length / frameSize) ~/ numSamples;
+      if (samplesPerBucket <= 0) return const <double>[];
+
+      final result = <double>[];
+      for (int bucket = 0; bucket < numSamples; bucket++) {
+        final start = bucket * samplesPerBucket * frameSize;
+        final end = ((bucket + 1) * samplesPerBucket * frameSize).clamp(0, pcmBytes.length);
+        if (start >= pcmBytes.length) break;
+
+        double sumSq = 0.0;
+        int sampleCount = 0;
+        for (int i = start; i + 1 < end; i += 2) {
+          int sample = (pcmBytes[i] & 0xFF) | ((pcmBytes[i + 1] & 0xFF) << 8);
+          if (sample >= 0x8000) sample -= 0x10000;
+          sumSq += sample * sample;
+          sampleCount++;
+        }
+
+        if (sampleCount > 0) {
+          final rms = sqrt(sumSq / sampleCount);
+          result.add((rms / 32768.0).clamp(0.0, 1.0));
+        }
+      }
+      return result;
+    }
+
+    List<double> decodeGenericBytes(List<int> bytes) {
+      if (bytes.isEmpty) return const <double>[];
+      final bucketSize = (bytes.length / numSamples).ceil();
+      final result = <double>[];
+      for (int bucket = 0; bucket < numSamples; bucket++) {
+        final start = bucket * bucketSize;
+        final end = min(start + bucketSize, bytes.length);
+        if (start >= bytes.length) break;
+        double sum = 0.0;
+        int count = 0;
+        for (int i = start; i < end; i++) {
+          sum += (bytes[i] - 128).abs().toDouble();
+          count++;
+        }
+        result.add(count > 0 ? (sum / (count * 128.0)).clamp(0.0, 1.0) : 0.0);
+      }
+      return result;
+    }
+
+    // Check for valid WAV header
+    if (wavBytes.length > 44) {
+      final riff = String.fromCharCodes(wavBytes.sublist(0, 4));
+      final wave = String.fromCharCodes(wavBytes.sublist(8, 12));
+      if (riff == 'RIFF' && wave == 'WAVE') {
+        final pcmBytes = wavBytes.sublist(44);
+        final parsed = decodeAsPcm(pcmBytes, 2);
+        if (parsed.isNotEmpty) return parsed;
+      }
+    }
+
+    final fallback = decodeGenericBytes(wavBytes);
+    if (fallback.isNotEmpty) return fallback;
+
+    return List.filled(numSamples, 0.0);
+  }
+
   Widget _buildList() {
     final data = _paramReadings;
     if (data.isEmpty) {
@@ -1226,53 +1811,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
-    try {
-      final bytes = base64Decode(base64Audio);
-      if (bytes.length < 44) return List.filled(numSamples, 0.0); // WAV header is 44 bytes
-
-      // Skip WAV header (44 bytes) and read PCM data
-      final pcmData = bytes.sublist(44);
-      final samples = <int>[];
-
-      // Convert bytes to 16-bit signed integers (little-endian)
-      for (int i = 0; i < pcmData.length - 1; i += 2) {
-        final sample = (pcmData[i + 1] << 8) | pcmData[i];
-        samples.add(sample < 32768 ? sample : sample - 65536); // Convert to signed
-      }
-
-      if (samples.isEmpty) return List.filled(numSamples, 0.0);
-
-      // Calculate RMS amplitude for each bucket
-      final bucketSize = (samples.length / numSamples).ceil();
-      final waveform = <double>[];
-
-      for (int i = 0; i < numSamples; i++) {
-        final start = i * bucketSize;
-        final end = min(start + bucketSize, samples.length);
-        final bucket = samples.sublist(start, end);
-
-        if (bucket.isEmpty) {
-          waveform.add(0.0);
-          continue;
-        }
-
-        // Calculate RMS
-        double sumSquares = 0.0;
-        for (final sample in bucket) {
-          sumSquares += sample * sample;
-        }
-        final rms = sqrt(sumSquares / bucket.length);
-        final normalized = (rms / 32768.0).clamp(0.0, 1.0); // Normalize to 0.0-1.0
-        waveform.add(normalized);
-      }
-
-      return waveform;
-    } catch (e) {
-      return List.filled(numSamples, 0.0);
-    }
-  }
-
   Widget _buildReadingTile(Map<String, dynamic> r, int index) {
     final type  = (r['reading_type'] as String?) ?? 'RAW';
     final value = r['value'];
@@ -1280,7 +1818,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final raw   = (r['raw_value'] as String?) ?? '';
     final ts    = (r['timestamp'] as String?) ?? '';
     final readingId = r['id'] as String? ?? '';
-    final audioFilePath = r['audio_file_path'] as String?;
     final rawSignal = r['signal_points'];
     final signalPoints = rawSignal != null
         ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
@@ -1355,32 +1892,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             const SizedBox(height: 4),
             _buildAudioWaveform(signalPoints, color,
                 readingId: readingId, height: 60),
-          ],
-          if (type == 'AUDIO' && _playingId == readingId) ...[
-            const SizedBox(height: 6),
-            Text(
-              '${_formatDuration(_audioPosition)} / ${_formatDuration(_audioDuration)}',
-              style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-            ),
-          ],
-          if (audioFilePath != null && audioFilePath.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            ElevatedButton.icon(
-              onPressed: () => _toggleAudio(readingId, audioFilePath),
-              icon: Icon(
-                _playingId == readingId && _audioPlaying
-                    ? Icons.pause_rounded
-                    : Icons.play_arrow_rounded,
-                size: 16,
-              ),
-              label: Text(_playingId == readingId && _audioPlaying ? 'Pause' : 'Playback'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: color,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
           ],
         ],
       ),

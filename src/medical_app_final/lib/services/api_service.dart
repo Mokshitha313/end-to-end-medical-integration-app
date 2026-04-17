@@ -304,7 +304,8 @@ class ApiService {
 
   static Future<ApiResult<List<Map<String, dynamic>>>> getReadings({
     String? deviceId, String? patientId, String? sessionId,
-    String? readingType, String? startDate, String? endDate,
+    String? readingType, String? connectionMode, String? startDate, String? endDate,
+    bool audioOnly = false,
     int limit = 100, int skip = 0,
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
@@ -315,8 +316,10 @@ class ApiService {
         if (patientId != null) 'patient_id': patientId,
         if (sessionId != null) 'session_id': sessionId,
         if (readingType != null) 'reading_type': readingType,
+        if (connectionMode != null) 'connection_mode': connectionMode,
         if (startDate != null) 'start_date': startDate,
         if (endDate != null) 'end_date': endDate,
+        if (audioOnly) 'audio_only': 'true',
       };
       final uri = Uri.parse('$kApiBaseUrl/api/readings').replace(queryParameters: params);
       final res = await http.get(uri, headers: _authHeaders).timeout(const Duration(seconds: 25));
@@ -365,7 +368,9 @@ class ApiService {
   }) async {
     if (_token == null) return ApiResult.err('Not authenticated');
     try {
-      final sessionName = 'Audio ${DateTime.now().toString().substring(0, 16)}';
+      final sessionName = patientId == null
+          ? 'Unassigned ${DateTime.now().toString().substring(11, 19)}'
+          : 'Session ${DateTime.now().toString().substring(0, 16)}';
 
       // FIX: removed `notes:` — startSession does not have that parameter
       final startResult = await startSession(

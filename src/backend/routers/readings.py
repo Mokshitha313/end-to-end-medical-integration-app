@@ -7,6 +7,7 @@ import base64
 import os
 import uuid
 import wave
+import re
 
 from database import get_database
 from models.reading import ReadingCreate, ReadingResponse
@@ -15,6 +16,66 @@ from routers.auth import get_current_user
 router = APIRouter(prefix="/api/readings", tags=["readings"])
 
 active_reading_connections: List[WebSocket] = []
+
+
+def _looks_like_audio_filename(raw_value: str) -> bool:
+    base_name = os.path.basename(raw_value.strip())
+    if not base_name:
+        return False
+
+    lower = base_name.lower()
+    if lower.endswith('.wav'):
+        return True
+
+    # Legacy case: filename stored without extension, commonly UUID-like.
+    if re.fullmatch(r"[a-fA-F0-9-]{16,}", base_name):
+        return True
+
+    return False
+
+
+def _infer_audio_file_path(doc: dict) -> Optional[str]:
+    """Infer audio_file_path for legacy AUDIO readings that don't have it."""
+    if doc.get("audio_file_path"):
+        return doc.get("audio_file_path")
+
+    if (doc.get("reading_type") or "").upper() != "AUDIO":
+        return None
+
+    raw_value = (doc.get("raw_value") or "").strip()
+    if not raw_value:
+        return None
+    if not _looks_like_audio_filename(raw_value):
+        return None
+
+    uploads_dir = os.path.join(os.getcwd(), "uploads", "audio")
+    base_name = os.path.basename(raw_value)
+
+    candidates: List[str] = []
+    if base_name.lower().endswith(".wav"):
+        candidates.append(base_name)
+    else:
+        candidates.append(f"{base_name}.wav")
+        candidates.append(base_name)
+
+    for filename in candidates:
+        file_path = os.path.join(uploads_dir, filename)
+        if os.path.isfile(file_path):
+            return f"/uploads/audio/{filename}"
+
+    return None
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    raw = value.strip()
+    # Flutter emits UTC timestamps ending with 'Z'; Python 3.10 fromisoformat
+    # accepts '+00:00' but not a literal 'Z'.
+    if raw.endswith("Z"):
+        raw = f"{raw[:-1]}+00:00"
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 @router.post("", response_model=ReadingResponse, status_code=201)
@@ -170,6 +231,8 @@ async def get_readings(
     patient_id: Optional[str] = Query(None),
     session_id: Optional[str] = Query(None),
     reading_type: Optional[str] = Query(None),
+    connection_mode: Optional[str] = Query(None),
+    audio_only: bool = Query(False),
     start_date: Optional[str] = Query(None),   # ISO format: 2025-01-01T00:00:00
     end_date: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=500),
@@ -186,17 +249,31 @@ async def get_readings(
         query["session_id"] = session_id
     if reading_type:
         query["reading_type"] = reading_type.upper()
+    if connection_mode:
+        normalized_mode = connection_mode.upper()
+        if normalized_mode not in {"BLE", "WIFI", "MIC"}:
+            raise HTTPException(status_code=400, detail="connection_mode must be BLE, WIFI, or MIC")
+        query["connection_mode"] = normalized_mode
+    if audio_only:
+        query["audio_file_path"] = {"$nin": [None, ""]}
     if start_date or end_date:
         ts_filter = {}
         if start_date:
-            ts_filter["$gte"] = datetime.fromisoformat(start_date)
+            ts_filter["$gte"] = _parse_iso_datetime(start_date)
         if end_date:
-            ts_filter["$lte"] = datetime.fromisoformat(end_date)
+            ts_filter["$lte"] = _parse_iso_datetime(end_date)
         query["timestamp"] = ts_filter
 
     cursor = db.readings.find(query).sort("timestamp", -1).skip(skip).limit(limit)
     result = []
     async for doc in cursor:
+        inferred_audio_path = _infer_audio_file_path(doc)
+        if inferred_audio_path and not doc.get("audio_file_path"):
+            doc["audio_file_path"] = inferred_audio_path
+            await db.readings.update_one(
+                {"_id": doc["_id"]},
+                {"$set": {"audio_file_path": inferred_audio_path}},
+            )
         result.append(_doc_to_response(doc))
     return result
 
