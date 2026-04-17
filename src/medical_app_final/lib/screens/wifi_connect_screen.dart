@@ -335,75 +335,13 @@ class _ScanWifiTabState extends State<_ScanWifiTab> {
 // TAB 2 — Phone Hotspot mode: scan subnet for ESP32
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _HotspotTab extends StatefulWidget {
+class _HotspotTab extends StatelessWidget {
   const _HotspotTab();
-  @override
-  State<_HotspotTab> createState() => _HotspotTabState();
-}
 
-class _HotspotTabState extends State<_HotspotTab> {
-  // Android hotspot subnet is almost always 192.168.43.x
-  static const _subnet  = '192.168.43';
-  static const _port    = _kDefaultPort;
-
-  List<String> _found      = [];
-  bool _isScanning         = false;
-  bool _isConnecting       = false;
-  String? _connectingTo;
-  String? _error;
-  int _scanned             = 0;
-  static const _total      = 254;
-
-  Future<void> _scanSubnet() async {
-    if (_isScanning) return;
-    setState(() { _isScanning = true; _found = []; _error = null; _scanned = 0; });
-
-    final futures = <Future>[];
-    for (int i = 1; i <= _total; i++) {
-      final ip = '$_subnet.$i';
-      futures.add(_tryConnect(ip));
-    }
-    await Future.wait(futures);
-
-    if (mounted) setState(() => _isScanning = false);
-  }
-
-  Future<void> _tryConnect(String ip) async {
-    try {
-      final socket = await Socket.connect(ip, _port, timeout: const Duration(milliseconds: 400));
-      await socket.close();
-      if (mounted) setState(() => _found.add(ip));
-    } catch (_) {
-      // not reachable
-    } finally {
-      if (mounted) setState(() => _scanned++);
-    }
-  }
-
-  Future<void> _connectWithoutDevice() async {
+  Future<void> _connect(BuildContext context) async {
     final device = WifiDeviceModel(name: 'Phone Hotspot', ip: '', port: 0);
     await DeviceConnectionService.instance.registerWifiConnection(device);
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const DashboardPage()),
-      (route) => false,
-    );
-  }
-
-  Future<void> _connectToDevice(String ip) async {
-    setState(() { _isConnecting = true; _connectingTo = ip; _error = null; });
-
-    final ok = await WifiConnectionService.instance.connect(ip, _port);
-    if (!mounted) return;
-
-    if (!ok) {
-      setState(() { _error = 'Could not reach $ip:$_port.'; _isConnecting = false; _connectingTo = null; });
-      return;
-    }
-
-    final device = WifiDeviceModel(name: 'Hotspot Device ($ip)', ip: ip, port: _port);
-    await DeviceConnectionService.instance.registerWifiConnection(device);
-    if (!mounted) return;
+    if (!context.mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const DashboardPage()),
       (route) => false,
@@ -412,173 +350,73 @@ class _HotspotTabState extends State<_HotspotTab> {
 
   @override
   Widget build(BuildContext context) {
-    final progress = _total > 0 ? _scanned / _total : 0.0;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-
-        // ── Info card ──────────────────────────────────────────────────────
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A8FD1).withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF1A8FD1).withValues(alpha: 0.25)),
-          ),
-          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(Icons.phone_android_rounded, color: Color(0xFF1A8FD1), size: 20),
-              SizedBox(width: 8),
-              Text('Phone Hotspot Mode', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D3B66))),
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ── Info card ────────────────────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A8FD1).withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFF1A8FD1).withValues(alpha: 0.25)),
+            ),
+            child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.phone_android_rounded, color: Color(0xFF1A8FD1), size: 22),
+                SizedBox(width: 10),
+                Text('Phone Hotspot Mode',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0D3B66))),
+              ]),
+              SizedBox(height: 10),
+              Text(
+                '1. Turn on your phone\'s Mobile Hotspot\n'
+                '2. Make sure your device is on the same network\n'
+                '3. Tap Connect with Hotspot below',
+                style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99), height: 1.7),
+              ),
             ]),
-            SizedBox(height: 8),
-            Text(
-              '1. Turn on your phone\'s Mobile Hotspot\n'
-              '2. Connect your ESP32 to that hotspot\n'
-              '3. Tap Scan below — app will find your device',
-              style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99), height: 1.6),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 20),
-
-        // ── Connect without device ─────────────────────────────────────────
-        OutlinedButton.icon(
-          onPressed: _connectWithoutDevice,
-          icon: const Icon(Icons.login_rounded),
-          label: const Text('CONNECT WITHOUT DEVICE', style: TextStyle(fontWeight: FontWeight.bold)),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: const Color(0xFF0D9E8A),
-            side: const BorderSide(color: Color(0xFF0D9E8A), width: 1.5),
-            minimumSize: const Size(double.infinity, 52),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Opens the app on WiFi without needing the ESP32.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 11, color: Color(0xFF5E7A99)),
-        ),
-        const SizedBox(height: 16),
-        const Divider(),
-        const SizedBox(height: 8),
-        const Text(
-          'OR scan to find your ESP32 on the hotspot:',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: Color(0xFF5E7A99)),
-        ),
-        const SizedBox(height: 12),
 
-        // ── Scan button ────────────────────────────────────────────────────
-        ElevatedButton.icon(
-          onPressed: _isScanning || _isConnecting ? null : _scanSubnet,
-          icon: _isScanning
-              ? const SizedBox(width: 18, height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : const Icon(Icons.search_rounded),
-          label: Text(_isScanning ? 'Scanning…' : 'Scan for Device',
-              style: const TextStyle(fontWeight: FontWeight.bold)),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF1A8FD1),
-            foregroundColor: Colors.white,
-            minimumSize: const Size(double.infinity, 52),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
+          const Spacer(),
 
-        // ── Progress bar ───────────────────────────────────────────────────
-        if (_isScanning) ...[
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: progress,
-              backgroundColor: const Color(0xFF1A8FD1).withValues(alpha: 0.15),
-              color: const Color(0xFF1A8FD1),
-              minHeight: 8,
-            ),
+          // ── WiFi icon ────────────────────────────────────────────────────
+          const Icon(Icons.wifi_tethering_rounded, size: 90, color: Color(0xFF1A8FD1)),
+          const SizedBox(height: 16),
+          const Text(
+            'Connect via your phone\'s hotspot',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0D3B66)),
           ),
           const SizedBox(height: 6),
-          Text('Scanning $_scanned / $_total  •  ${_found.length} found',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF5E7A99))),
-        ],
-
-        // ── Error ──────────────────────────────────────────────────────────
-        if (_error != null) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: const Color(0xFFD63031).withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFD63031).withValues(alpha: 0.3))),
-            child: Text(_error!, style: const TextStyle(color: Color(0xFFD63031), fontSize: 13)),
-          ),
-        ],
-
-        // ── Found devices ──────────────────────────────────────────────────
-        if (_found.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text('${_found.length} device${_found.length == 1 ? '' : 's'} found on hotspot',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0D3B66))),
-          const SizedBox(height: 10),
-          ..._found.map((ip) => Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF0D9E8A).withValues(alpha: 0.4)),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 6)]),
-            child: ListTile(
-              leading: const Icon(Icons.developer_board_rounded, color: Color(0xFF0D9E8A), size: 28),
-              title: Text(ip, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D3B66))),
-              subtitle: const Text('Port 80 — tap to connect',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF5E7A99))),
-              trailing: _connectingTo == ip && _isConnecting
-                  ? const SizedBox(width: 20, height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9E8A)))
-                  : const Icon(Icons.chevron_right_rounded, color: Color(0xFF5E7A99)),
-              onTap: _isConnecting ? null : () => _connectToDevice(ip),
-            ),
-          )),
-        ] else if (!_isScanning && _scanned == _total) ...[
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-            child: const Column(children: [
-              Icon(Icons.devices_other_rounded, size: 40, color: Color(0xFFB0BEC5)),
-              SizedBox(height: 10),
-              Text('No devices found on hotspot subnet.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF5E7A99))),
-              SizedBox(height: 4),
-              Text('ESP32 may not have WiFi firmware yet.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: Color(0xFFB0BEC5))),
-            ]),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: _connectWithoutDevice,
-            icon: const Icon(Icons.wifi_rounded),
-            label: const Text('CONNECT ANYWAY', style: TextStyle(fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9E8A),
-              foregroundColor: Colors.white,
-              minimumSize: const Size(double.infinity, 52),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-          const SizedBox(height: 8),
           const Text(
-            'Use this to open the app on WiFi.\nLive sensor data needs ESP32 WiFi firmware.',
+            'No scanning needed — just tap below.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: Color(0xFF5E7A99)),
+            style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
           ),
+
+          const Spacer(),
+
+          // ── Connect button ───────────────────────────────────────────────
+          ElevatedButton.icon(
+            onPressed: () => _connect(context),
+            icon: const Icon(Icons.wifi_tethering_rounded),
+            label: const Text('CONNECT WITH HOTSPOT',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1A8FD1),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 56),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              elevation: 4,
+              shadowColor: const Color(0xFF1A8FD1).withValues(alpha: 0.4),
+            ),
+          ),
+          const SizedBox(height: 24),
         ],
-      ]),
+      ),
     );
   }
 }
