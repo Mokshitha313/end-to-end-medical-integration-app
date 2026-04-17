@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../models/bluetooth_device.dart';
+import '../models/wifi_device_model.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
 import '../services/device_connection_service.dart';
 import '../services/recording_state_service.dart';
+import '../services/wifi_connection_service.dart';
 import 'required_device_connection_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,10 +173,11 @@ class _RecordingAssignmentSheet extends StatelessWidget {
 const kLiveDataRoute = '/live-data';
 
 class LiveDataScreen extends StatefulWidget {
-  final BluetoothDeviceModel device;
+  final BluetoothDeviceModel? device;
+  final WifiDeviceModel? wifiDevice;
   final PatientModel? patient;
 
-  const LiveDataScreen({super.key, required this.device, this.patient});
+  const LiveDataScreen({super.key, this.device, this.wifiDevice, this.patient});
 
   @override
   State<LiveDataScreen> createState() => _LiveDataScreenState();
@@ -192,7 +195,12 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   // ── State ──
   bool _isConnected = true;
   bool _isReady     = false;
-  String _initMsg   = 'Setting up BLE UART\u2026';
+  String _initMsg   = 'Setting up connection\u2026';
+
+  // ── Helpers ──
+  String get _deviceId => widget.device?.id ?? widget.wifiDevice?.id ?? 'wifi-device';
+  String get _deviceName => widget.device?.name ?? widget.wifiDevice?.name ?? 'WiFi Device';
+  String get _connectionMode => widget.device != null ? 'BLE' : 'WiFi';
 
   final Map<String, _Reading> _latest = {};
   final Map<String, List<_Reading>> _history = {};
@@ -239,7 +247,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
     _setupUart();
 
-    ApiService.registerDevice(deviceId: widget.device.id, deviceName: widget.device.name);
+    ApiService.registerDevice(deviceId: _deviceId, deviceName: _deviceName);
 
     // If recording was already in progress when this screen was re-opened,
     // restore the UI state from the singleton.
@@ -264,12 +272,19 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     super.dispose();
   }
 
-  // ── BLE setup ─────────────────────────────────────────────────────────────
+  // ── BLE / WiFi setup ──────────────────────────────────────────────────────
 
   Future<void> _setupUart() async {
+    if (widget.device == null) {
+      // WiFi mode — subscribe to TCP socket data stream
+      _rxSub = WifiConnectionService.instance.dataStream.listen(_onData);
+      if (mounted) setState(() { _isReady = true; _initMsg = ''; });
+      return;
+    }
+
     try {
-      List<BluetoothService> services = widget.device.bleDevice.servicesList;
-      if (services.isEmpty) services = await widget.device.bleDevice.discoverServices();
+      List<BluetoothService> services = widget.device!.bleDevice.servicesList;
+      if (services.isEmpty) services = await widget.device!.bleDevice.discoverServices();
 
       BluetoothService? uartSvc;
       for (final svc in services) {
@@ -410,8 +425,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       if (last == null || now.difference(last).inSeconds >= 5) {
         _lastSaved[key] = now;
         ApiService.storeReading(
-          deviceId: widget.device.id, rawValue: rawLine, readingType: key,
-          value: value, unit: def?.unit, connectionMode: 'BLE', sessionId: _sessionId, patientId: null,
+          deviceId: _deviceId, rawValue: rawLine, readingType: key,
+          value: value, unit: def?.unit, connectionMode: _connectionMode, sessionId: _sessionId, patientId: null,
         );
       }
     }
@@ -434,7 +449,13 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   // ── Send command ───────────────────────────────────────────────────────────
 
   Future<void> _sendCommand(String cmd) async {
-    if (_txChar == null || !_isConnected) return;
+    if (!_isConnected) return;
+    if (widget.device == null) {
+      // WiFi mode
+      await WifiConnectionService.instance.send('$cmd\n');
+      return;
+    }
+    if (_txChar == null) return;
     try {
       final bytes = utf8.encode('$cmd\n');
       if (_txChar!.properties.writeWithoutResponse) {
@@ -457,6 +478,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     // Notify the global state service
     RecordingStateService.instance.onRecordingStarted(
       device: widget.device,
+      wifiDevice: widget.wifiDevice,
       patient: widget.patient,
     );
 
@@ -537,7 +559,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     final duration = startedAt == null ? 0 : DateTime.now().difference(startedAt).inSeconds;
 
     final startResult = await ApiService.startSession(
-        patientId: assignment.patientId, deviceId: widget.device.id, sessionName: assignment.sessionName);
+        patientId: assignment.patientId, deviceId: _deviceId, sessionName: assignment.sessionName);
     if (!mounted) return;
     if (!startResult.success || startResult.data == null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -556,9 +578,9 @@ class _LiveDataScreenState extends State<LiveDataScreen>
       for (final reading in _history[paramKey] ?? []) {
         final def = _params[paramKey];
         final result = await ApiService.storeReading(
-          deviceId: widget.device.id, rawValue: '${reading.value}',
+          deviceId: _deviceId, rawValue: '${reading.value}',
           readingType: paramKey, value: reading.value, unit: def?.unit,
-          connectionMode: 'BLE', sessionId: sid, patientId: assignment.patientId,
+          connectionMode: _connectionMode, sessionId: sid, patientId: assignment.patientId,
         );
         if (result.success) readingsSaved++;
       }
@@ -663,7 +685,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
           child: Column(
             children: [
               if (!_isConnected)
-                _buildBanner('Bluetooth disconnected', const Color(0xFFD63031), Icons.bluetooth_disabled),
+                _buildBanner(
+                  widget.device != null ? 'Bluetooth disconnected' : 'WiFi device disconnected',
+                  const Color(0xFFD63031),
+                  widget.device != null ? Icons.bluetooth_disabled : Icons.wifi_off_rounded,
+                ),
               if (!_isReady && _initMsg.isNotEmpty)
                 _buildBanner(_initMsg, const Color(0xFF1A8FD1), Icons.info_outline),
               Expanded(
@@ -695,8 +721,8 @@ class _LiveDataScreenState extends State<LiveDataScreen>
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
           Text(
             widget.patient != null
-                ? '${widget.patient!.name}  •  ${widget.device.name}'
-                : widget.device.name,
+                ? '${widget.patient!.name}  •  $_deviceName'
+                : _deviceName,
             style: const TextStyle(color: Colors.white70, fontSize: 11),
             overflow: TextOverflow.ellipsis,
           ),
@@ -785,7 +811,7 @@ class _LiveDataScreenState extends State<LiveDataScreen>
         ),
         const SizedBox(height: 20),
         Text(
-          _isReady ? 'Waiting for data from ${widget.device.name}\u2026' : _initMsg,
+          _isReady ? 'Waiting for data from $_deviceName\u2026' : _initMsg,
           textAlign: TextAlign.center,
           style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
         ),

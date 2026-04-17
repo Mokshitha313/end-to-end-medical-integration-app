@@ -5,6 +5,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/bluetooth_device.dart';
+import '../models/wifi_device_model.dart';
+import 'wifi_connection_service.dart';
 
 enum DeviceConnectionStatus {
   disconnected,
@@ -12,6 +14,8 @@ enum DeviceConnectionStatus {
   connected,
   failed,
 }
+
+enum ConnectionType { none, bluetooth, wifi }
 
 class SavedDeviceInfo {
   final String id;
@@ -50,27 +54,38 @@ class DeviceConnectionService {
 
   final StreamController<bool> _connectionStateController =
       StreamController<bool>.broadcast();
-    final StreamController<DeviceConnectionStatus> _statusController =
+  final StreamController<DeviceConnectionStatus> _statusController =
       StreamController<DeviceConnectionStatus>.broadcast();
 
   List<SavedDeviceInfo> _savedDevices = const [];
   BluetoothDeviceModel? _connectedDevice;
-    BluetoothDeviceModel? _pendingDevice;
+  WifiDeviceModel? _connectedWifiDevice;
+  BluetoothDeviceModel? _pendingDevice;
   StreamSubscription<BluetoothConnectionState>? _connectionSubscription;
+  StreamSubscription<void>? _wifiDisconnectSubscription;
   bool _isConnected = false;
-    DeviceConnectionStatus _status = DeviceConnectionStatus.disconnected;
-  // True only when disconnect is user-initiated (logout / explicit disconnect).
-  // Prevents the app-level listener from force-redirecting on transient BLE blips.
+  DeviceConnectionStatus _status = DeviceConnectionStatus.disconnected;
+  ConnectionType _connectionType = ConnectionType.none;
   bool _intentionalDisconnect = false;
 
   Stream<bool> get connectionStateStream => _connectionStateController.stream;
-    Stream<DeviceConnectionStatus> get connectionStatusStream => _statusController.stream;
+  Stream<DeviceConnectionStatus> get connectionStatusStream => _statusController.stream;
   bool get isConnected => _isConnected;
-    DeviceConnectionStatus get connectionStatus => _status;
+  DeviceConnectionStatus get connectionStatus => _status;
+  ConnectionType get connectionType => _connectionType;
   bool get intentionalDisconnect => _intentionalDisconnect;
   BluetoothDeviceModel? get connectedDevice => _connectedDevice;
-    BluetoothDeviceModel? get pendingDevice => _pendingDevice;
+  WifiDeviceModel? get connectedWifiDevice => _connectedWifiDevice;
+  BluetoothDeviceModel? get pendingDevice => _pendingDevice;
   List<SavedDeviceInfo> get savedDevices => List.unmodifiable(_savedDevices);
+
+  /// Display name of whatever device is currently connected (BLE or WiFi).
+  String? get connectedDeviceName =>
+      _connectedDevice?.name ?? _connectedWifiDevice?.name;
+
+  /// Display id of whatever device is currently connected (BLE or WiFi).
+  String? get connectedDeviceId =>
+      _connectedDevice?.id ?? _connectedWifiDevice?.id;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -86,7 +101,7 @@ class DeviceConnectionService {
         _savedDevices = decoded
             .whereType<Map>()
             .map((row) => SavedDeviceInfo.fromJson(
-            Map<String, dynamic>.from(row)))
+                Map<String, dynamic>.from(row)))
             .toList();
       }
     } catch (_) {
@@ -94,10 +109,14 @@ class DeviceConnectionService {
     }
   }
 
+  // ── BLE connection ──────────────────────────────────────────────────────────
+
   Future<void> registerConnectedDevice(BluetoothDeviceModel device) async {
-    _intentionalDisconnect = false; // fresh connection — clear the flag
+    _intentionalDisconnect = false;
     _pendingDevice = null;
     _connectedDevice = device;
+    _connectedWifiDevice = null;
+    _connectionType = ConnectionType.bluetooth;
     await _saveDevice(device);
     _setStatus(DeviceConnectionStatus.connected);
     _setConnected(true);
@@ -116,11 +135,38 @@ class DeviceConnectionService {
     });
   }
 
+  // ── WiFi connection ─────────────────────────────────────────────────────────
+
+  Future<void> registerWifiConnection(WifiDeviceModel device) async {
+    _intentionalDisconnect = false;
+    _connectedDevice = null;
+    _pendingDevice = null;
+    _connectedWifiDevice = device;
+    _connectionType = ConnectionType.wifi;
+    _setStatus(DeviceConnectionStatus.connected);
+    _setConnected(true);
+
+    await _wifiDisconnectSubscription?.cancel();
+    _wifiDisconnectSubscription =
+        WifiConnectionService.instance.onDisconnected.listen((_) {
+      if (!_intentionalDisconnect) {
+        _setStatus(DeviceConnectionStatus.disconnected);
+        _setConnected(false);
+      }
+    });
+  }
+
+  // ── Disconnect / clear ──────────────────────────────────────────────────────
+
   Future<void> disconnectActiveDevice() async {
     _intentionalDisconnect = true;
-    try {
-      await _connectedDevice?.bleDevice.disconnect();
-    } catch (_) {}
+    if (_connectionType == ConnectionType.wifi) {
+      await WifiConnectionService.instance.disconnect();
+    } else {
+      try {
+        await _connectedDevice?.bleDevice.disconnect();
+      } catch (_) {}
+    }
     _setStatus(DeviceConnectionStatus.disconnected);
     _setConnected(false);
   }
@@ -128,11 +174,15 @@ class DeviceConnectionService {
   void clearRuntimeConnection() {
     _intentionalDisconnect = true;
     _pendingDevice = null;
+    _connectionType = ConnectionType.none;
     _setStatus(DeviceConnectionStatus.disconnected);
     _setConnected(false);
     _connectedDevice = null;
+    _connectedWifiDevice = null;
     _connectionSubscription?.cancel();
     _connectionSubscription = null;
+    _wifiDisconnectSubscription?.cancel();
+    _wifiDisconnectSubscription = null;
   }
 
   void markConnecting(BluetoothDeviceModel device) {
@@ -178,6 +228,8 @@ class DeviceConnectionService {
     _isConnected = value;
     if (!value) {
       _connectedDevice = null;
+      _connectedWifiDevice = null;
+      _connectionType = ConnectionType.none;
     }
     _connectionStateController.add(value);
   }

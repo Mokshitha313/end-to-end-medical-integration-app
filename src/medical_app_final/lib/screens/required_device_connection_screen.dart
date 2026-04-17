@@ -7,6 +7,7 @@ import '../services/api_service.dart';
 import '../services/device_connection_service.dart';
 import '../main.dart' show DashboardPage, AuthPage;
 import 'connect_device_screen.dart';
+import 'wifi_connect_screen.dart';
 
 class RequiredDeviceConnectionScreen extends StatefulWidget {
   const RequiredDeviceConnectionScreen({super.key});
@@ -68,6 +69,14 @@ class _RequiredDeviceConnectionScreenState
         (route) => false,
       );
     }
+  }
+
+  Future<void> _openWifiConnect() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const WifiConnectScreen()),
+    );
+    // WifiConnectScreen navigates to DashboardPage directly on success,
+    // so no further navigation needed here.
   }
 
   Future<void> _logout() async {
@@ -135,7 +144,7 @@ class _RequiredDeviceConnectionScreenState
                     ),
                     SizedBox(height: 8),
                     Text(
-                      'Connect your medical BLE device to continue to Home.',
+                      'Connect your medical device via Bluetooth or WiFi to continue.',
                       style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
                     ),
                   ],
@@ -146,12 +155,26 @@ class _RequiredDeviceConnectionScreenState
                 onPressed: _openScanAndConnect,
                 icon: const Icon(Icons.bluetooth_searching_rounded),
                 label: const Text(
-                  'SCAN AND CONNECT DEVICE',
+                  'SCAN AND CONNECT (BLUETOOTH)',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF1A8FD1),
                   foregroundColor: Colors.white,
+                  minimumSize: const Size(double.infinity, 52),
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _openWifiConnect,
+                icon: const Icon(Icons.wifi_rounded),
+                label: const Text(
+                  'CONNECT VIA WIFI',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1A8FD1),
+                  side: const BorderSide(color: Color(0xFF1A8FD1), width: 1.5),
                   minimumSize: const Size(double.infinity, 52),
                 ),
               ),

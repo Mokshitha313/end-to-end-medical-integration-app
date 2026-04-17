@@ -518,12 +518,13 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> _openRecordingFromFab() async {
     final rs = RecordingStateService.instance;
 
-    if (rs.isRecording && rs.recordingDevice != null) {
+    if (rs.isRecording && (rs.recordingDevice != null || rs.recordingWifiDevice != null)) {
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => LiveDataScreen(
-            device: rs.recordingDevice!,
+            device: rs.recordingDevice,
+            wifiDevice: rs.recordingWifiDevice,
             patient: rs.recordingPatient,
           ),
         ),
@@ -533,11 +534,17 @@ class _DashboardPageState extends State<DashboardPage> {
 
     final deviceService = DeviceConnectionService.instance;
     final connectedDevice = deviceService.connectedDevice;
+    final connectedWifi = deviceService.connectedWifiDevice;
 
-    if (deviceService.isConnected && connectedDevice != null) {
+    if (deviceService.isConnected) {
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => LiveDataScreen(device: connectedDevice)),
+        MaterialPageRoute(
+          builder: (_) => LiveDataScreen(
+            device: connectedDevice,
+            wifiDevice: connectedWifi,
+          ),
+        ),
       ).then((_) => _loadStats());
       return;
     }
@@ -566,12 +573,18 @@ class _DashboardPageState extends State<DashboardPage> {
   void _openDeviceScreen() {
     final ds = DeviceConnectionService.instance;
     if (ds.isConnected && ds.connectedDevice != null) {
-      // Show the connected device status & management screen
+      // BLE connected — show device management screen
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => ConnectDeviceScreen(device: ds.connectedDevice!),
         ),
+      ).then((_) => setState(() {}));
+    } else if (ds.isConnected && ds.connectedWifiDevice != null) {
+      // WiFi connected — go to RequiredDeviceConnectionScreen so user can switch/disconnect
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
       ).then((_) => setState(() {}));
     } else {
       // Not connected — go through the normal BLE scan flow
@@ -899,8 +912,10 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _buildDeviceCard(DeviceConnectionService ds, DeviceConnectionStatus status) {
     final isConnected = status == DeviceConnectionStatus.connected;
     final isConnecting = status == DeviceConnectionStatus.connecting;
+    final isWifi = ds.connectionType == ConnectionType.wifi;
     final device = ds.connectedDevice ?? ds.pendingDevice;
-    final deviceName = device?.name ?? (ds.savedDevices.isNotEmpty ? ds.savedDevices.first.name : null);
+    final deviceName = device?.name ?? ds.connectedWifiDevice?.name ??
+        (ds.savedDevices.isNotEmpty ? ds.savedDevices.first.name : null);
     final statusColor = isConnected
         ? const Color(0xFF0D9E8A)
         : isConnecting
@@ -932,7 +947,9 @@ class _DashboardPageState extends State<DashboardPage> {
                     child: CircularProgressIndicator(strokeWidth: 2.2),
                   )
                 : Icon(
-                    isConnected ? Icons.bluetooth_connected_rounded : Icons.bluetooth_disabled_rounded,
+                    isConnected
+                        ? (isWifi ? Icons.wifi_rounded : Icons.bluetooth_connected_rounded)
+                        : Icons.bluetooth_disabled_rounded,
                     color: statusColor,
                     size: 22,
                   ),
@@ -941,7 +958,7 @@ class _DashboardPageState extends State<DashboardPage> {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
               isConnected
-                  ? 'Device Connected'
+                  ? (isWifi ? 'WiFi Device Connected' : 'Device Connected')
                   : isConnecting
                       ? 'Connecting to Device'
                       : 'No Device Connected',
@@ -958,7 +975,7 @@ class _DashboardPageState extends State<DashboardPage> {
             if (isConnecting) ...[
               const SizedBox(height: 2),
               Text(
-                'BLE connection in progress',
+                'Connecting\u2026',
                 style: TextStyle(fontSize: 11, color: Colors.grey[500]),
               ),
             ],
