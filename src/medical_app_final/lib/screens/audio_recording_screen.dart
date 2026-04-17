@@ -8,6 +8,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../models/bluetooth_device.dart';
 import '../models/patient_model.dart';
+import '../models/wifi_device_model.dart';
 import '../services/api_service.dart';
 import '../services/audio_recording_service.dart';
 import '../services/device_connection_service.dart';
@@ -50,6 +51,15 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
 
   BluetoothDeviceModel? get _device =>
       widget.device ?? DeviceConnectionService.instance.connectedDevice;
+
+  WifiDeviceModel? get _wifiDevice =>
+      DeviceConnectionService.instance.connectedWifiDevice;
+
+  String get _effectiveDeviceId =>
+      _device?.id ?? _wifiDevice?.id ?? 'phone';
+
+  String get _effectiveDeviceName =>
+      _device?.name ?? _wifiDevice?.name ?? 'Phone Mic';
 
   @override
   void initState() {
@@ -197,11 +207,10 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
   }
 
   Future<void> _submit() async {
-    final device = _device;
     final draftPath = _service.draftPath;
-    if (device == null || draftPath == null) {
+    if (draftPath == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Connect a device and record audio before submitting.'),
+        content: Text('Record audio before submitting.'),
         backgroundColor: Color(0xFFD63031),
         behavior: SnackBarBehavior.floating,
       ));
@@ -221,35 +230,37 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
     setState(() => _submitting = true);
     _service.setSubmitting(true);
     try {
-      // For unassigned patients, ensure the device is registered first
-      if (widget.patient == null) {
-        final registerResult = await ApiService.registerDevice(
-          deviceId: device.id,
-          deviceName: device.name,
-        );
-        if (!registerResult.success) {
-          // If already registered, continue; otherwise, show error
-          if (!registerResult.error!.contains('already registered')) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(registerResult.error ?? 'Failed to register device'),
-              backgroundColor: const Color(0xFFD63031),
-              behavior: SnackBarBehavior.floating,
-            ));
-            return;
-          }
+      // Ensure the device is registered before submitting
+      final connMode = _useBleSource ? 'BLE' : (_wifiDevice != null ? 'WiFi' : 'MIC');
+      final registerResult = await ApiService.registerDevice(
+        deviceId: _effectiveDeviceId,
+        deviceName: _effectiveDeviceName,
+        connectionType: connMode,
+      );
+      if (!registerResult.success &&
+          registerResult.error != null &&
+          !registerResult.error!.toLowerCase().contains('already registered') &&
+          !registerResult.error!.toLowerCase().contains('already exists')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(registerResult.error ?? 'Failed to register device'),
+            backgroundColor: const Color(0xFFD63031),
+            behavior: SnackBarBehavior.floating,
+          ));
         }
+        return;
       }
 
       final bytes = await file.readAsBytes();
       final signalPoints = _computeWaveform(bytes);
       final result = await ApiService.submitAudioRecording(
-        deviceId: device.id,
+        deviceId: _effectiveDeviceId,
         audioBytes: bytes,
         fileName: file.path.split(Platform.pathSeparator).last,
         patientId: widget.patient?.id,
         duration: _service.elapsed,
         signalPoints: signalPoints.isNotEmpty ? signalPoints : null,
-        connectionMode: _useBleSource ? 'BLE' : 'MIC',
+        connectionMode: connMode,
       );
 
       if (!mounted) return;
@@ -471,14 +482,14 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
 
           const SizedBox(height: 12),
 
-          // ── BLE / Mic source toggle (only when a device is connected) ──
-          if (!isRecording && !hasDraft) ...[
+          // ── BLE / Mic source toggle (only when BLE device is connected) ──
+          if (!isRecording && !hasDraft && _device != null) ...[
             _buildSourceToggle(),
             const SizedBox(height: 12),
           ],
 
           // ── BLE sensor status hint ─────────────────────────────────────
-          if (_useBleSource && !isRecording && !hasDraft)
+          if (_useBleSource && _device != null && !isRecording && !hasDraft)
             _buildBleHint(),
 
           const SizedBox(height: 2),
