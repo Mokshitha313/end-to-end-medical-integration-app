@@ -760,6 +760,24 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
   }
 
+  Future<void> _restartAudio(String readingId, String audioFilePath) async {
+    // If this recording is not active yet, start it fresh.
+    if (_playingId != readingId) {
+      await _toggleAudio(readingId, audioFilePath);
+      return;
+    }
+
+    try {
+      await _audioPlayer.seek(Duration.zero);
+      if (!_audioPlaying) {
+        await _audioPlayer.resume();
+      }
+    } catch (_) {
+      // Fallback to normal play path if seek/resume fails on this platform state.
+      await _toggleAudio(readingId, audioFilePath);
+    }
+  }
+
   Future<void> _fetchReadings() async {
     setState(() { _loading = true; _error = null; });
     final result = await ApiService.getSessionReadings(widget.sessionId);
@@ -1015,6 +1033,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildChart() {
+    if ((_selectedParam ?? '').toUpperCase() == 'AUDIO' && _showLiveAnalysisTab) {
+      return _buildChartAudioGraphOnly();
+    }
+
     final data = _paramReadings;
     if (data.isEmpty) {
       return Center(
@@ -1268,6 +1290,75 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  Widget _buildChartAudioGraphOnly() {
+    final audioReadings = _readings.where((r) {
+      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
+      return type == 'AUDIO' || (r['audio_file_path'] as String?)?.isNotEmpty == true;
+    }).toList();
+
+    final viableReadings = audioReadings.where((r) {
+      final rawSignal = r['signal_points'];
+      final hasSignal = rawSignal is List && rawSignal.isNotEmpty;
+      return hasSignal || _resolveAudioPathFromReading(r) != null;
+    }).toList();
+
+    if (audioReadings.isEmpty || viableReadings.isEmpty) {
+      return FutureBuilder<Map<String, dynamic>?>(
+        future: _latestDeviceAudioFuture,
+        builder: (context, snapshot) {
+          final fallback = snapshot.data;
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+          }
+          if (fallback == null) {
+            return const Center(
+              child: Text(
+                'No matching audio found for this session window',
+                style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
+              ),
+            );
+          }
+          return FutureBuilder<List<double>>(
+            future: _samplesFutureFor(fallback),
+            builder: (context, sampleSnap) {
+              final samples = sampleSnap.data ?? const <double>[];
+              final color = _paramColor('AUDIO');
+              if (sampleSnap.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+              }
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: SizedBox(
+                  height: 300,
+                  child: _buildSignalChart(samples, color),
+                ),
+              );
+            },
+          );
+        },
+      );
+    }
+
+    final selected = viableReadings.first;
+    return FutureBuilder<List<double>>(
+      future: _samplesFutureFor(selected),
+      builder: (context, snapshot) {
+        final samples = snapshot.data ?? const <double>[];
+        final color = _paramColor('AUDIO');
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+        }
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: SizedBox(
+            height: 300,
+            child: _buildSignalChart(samples, color),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _miniStat(String label, String value, Color color) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1312,7 +1403,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       height: height,
       child: LayoutBuilder(
         builder: (_, constraints) {
+            final markerLeft = (((constraints.maxWidth - 2) * progress)
+                .clamp(0.0, max(0.0, constraints.maxWidth - 2)))
+              .toDouble();
           return Stack(
+            clipBehavior: Clip.hardEdge,
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1336,9 +1431,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               ),
               if (_playingId == readingId)
                 Positioned(
-                  left: constraints.maxWidth * progress,
-                  top: 0,
-                  bottom: 0,
+                  left: markerLeft,
+                  top: 6,
+                  bottom: 6,
                   child: Container(
                     width: 2,
                     decoration: BoxDecoration(
@@ -1533,24 +1628,40 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                   ],
                   if (audioPath != null && audioPath.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    ElevatedButton.icon(
-                      onPressed: () => _toggleAudio(recId, audioPath),
-                      icon: Icon(
-                        _playingId == recId && _audioPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: color,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
+                    Row(
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => _toggleAudio(recId, audioPath),
+                          icon: Icon(
+                            _playingId == recId && _audioPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: color,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => _restartAudio(recId, audioPath),
+                          icon: const Icon(Icons.replay_rounded, size: 16),
+                          label: const Text('Start Over', style: TextStyle(fontSize: 12)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: color,
+                            side: BorderSide(color: color.withOpacity(0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ],
@@ -1648,24 +1759,40 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                   ],
                   if (audioPath != null && audioPath.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    ElevatedButton.icon(
-                      onPressed: () => _toggleAudio(recId, audioPath),
-                      icon: Icon(
-                        _playingId == recId && _audioPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: color,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
+                    Row(
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => _toggleAudio(recId, audioPath),
+                          icon: Icon(
+                            _playingId == recId && _audioPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _playingId == recId && _audioPlaying ? 'Pause' : 'Playback',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: color,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => _restartAudio(recId, audioPath),
+                          icon: const Icon(Icons.replay_rounded, size: 16),
+                          label: const Text('Start Over', style: TextStyle(fontSize: 12)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: color,
+                            side: BorderSide(color: color.withOpacity(0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ],
@@ -1817,11 +1944,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final unit  = (r['unit'] as String?)      ?? '';
     final raw   = (r['raw_value'] as String?) ?? '';
     final ts    = (r['timestamp'] as String?) ?? '';
-    final readingId = r['id'] as String? ?? '';
-    final rawSignal = r['signal_points'];
-    final signalPoints = rawSignal != null
-        ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
-        : <double>[];
 
     final color = _paramColor(type);
 
@@ -1886,13 +2008,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                   style: TextStyle(fontSize: 11, color: Colors.grey[400])),
             ],
           ),
-          if (type == 'AUDIO' && signalPoints.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
-            const SizedBox(height: 4),
-            _buildAudioWaveform(signalPoints, color,
-                readingId: readingId, height: 60),
-          ],
         ],
       ),
     );
