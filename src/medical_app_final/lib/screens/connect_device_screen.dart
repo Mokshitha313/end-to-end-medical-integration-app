@@ -99,6 +99,15 @@ class _ConnectDeviceScreenState extends State<ConnectDeviceScreen>
         _statusMessage = 'Connected! ${services.length} service(s) found';
       });
       await DeviceConnectionService.instance.registerConnectedDevice(widget.device);
+
+      if (!mounted) return;
+      if (widget.launchHomeOnConnect) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const DashboardPage()),
+          (route) => false,
+        );
+        return;
+      }
     } catch (e) {
       if (!mounted) return;
       DeviceConnectionService.instance.markConnectionFailed();

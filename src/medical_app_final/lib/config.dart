@@ -24,7 +24,7 @@ const bool _kIsAndroidEmulator = false;
 ///   Windows    → Run: ipconfig (use IPv4 Address, e.g., 192.168.1.50)
 
 
-const String _kPhysicalDeviceIp = '10.229.163.120';
+const String _kPhysicalDeviceIp = '10.229.163.198';
 
 
 // ─────────────────────────────────────────────────────────────────────────────

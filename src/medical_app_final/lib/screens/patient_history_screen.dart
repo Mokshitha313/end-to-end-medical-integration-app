@@ -1,11 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:http/http.dart' as http;
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
+import '../config.dart';
+import 'sessions_screen.dart';
 
 class PatientHistoryScreen extends StatefulWidget {
   final PatientModel patient;
@@ -18,7 +20,9 @@ class PatientHistoryScreen extends StatefulWidget {
 class _PatientHistoryScreenState extends State<PatientHistoryScreen>
     with SingleTickerProviderStateMixin {
   List<Map<String, dynamic>> _readings = [];
+  List<Map<String, dynamic>> _sessions = [];
   bool _loading = true;
+  bool _sessionsLoading = false;
   String? _error;
   late TabController _tabCtrl;
 
@@ -34,17 +38,35 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
   // Summary stats
   Map<String, dynamic> _summary = {};
 
+  // Audio player
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _playingReadingId;
+  bool _audioPlaying = false;
+
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 4, vsync: this);
     _fetch();
     _fetchSummary();
+    _fetchSessions();
+
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _audioPlaying = state == PlayerState.playing;
+        if (state == PlayerState.completed || state == PlayerState.stopped) {
+          _playingReadingId = null;
+          _audioPlaying = false;
+        }
+      });
+    });
   }
 
   @override
   void dispose() {
     _tabCtrl.dispose();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -71,6 +93,20 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
     final result = await ApiService.getReadingSummary(patientId: widget.patient.id);
     if (!mounted) return;
     if (result.success) setState(() => _summary = result.data as Map<String, dynamic>);
+  }
+
+  Future<void> _fetchSessions() async {
+    setState(() => _sessionsLoading = true);
+    final result = await ApiService.getSessions(patientId: widget.patient.id, limit: 100);
+    if (!mounted) return;
+    if (result.success) {
+      setState(() {
+        _sessions = result.data ?? [];
+        _sessionsLoading = false;
+      });
+    } else {
+      setState(() => _sessionsLoading = false);
+    }
   }
 
   List<String> get _readingTypes {
@@ -200,50 +236,130 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
     ));
   }
 
-  List<double> _extractWaveformFromAudio(String base64Audio, {int numSamples = 40}) {
+  Widget _buildMiniWaveform(List<double> samples, Color color) {
+    if (samples.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 4),
+        child: Text('No audio data', style: TextStyle(fontSize: 10, color: Colors.grey)),
+      );
+    }
+    return SizedBox(
+      height: 40,
+      child: Row(
+        children: samples.map((amp) {
+          return Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 0.5),
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.3),
+                borderRadius: BorderRadius.circular(1),
+              ),
+              height: amp * 40,
+              alignment: Alignment.bottomCenter,
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Future<void> _toggleAudioReading(String readingId, String audioFilePath) async {
+    final path = audioFilePath.trim();
+    final url = path.startsWith('http') ? path : '$kApiBaseUrl$path';
     try {
-      final bytes = base64Decode(base64Audio);
-      if (bytes.length < 44) return List.filled(numSamples, 0.0); // WAV header is 44 bytes
-
-      // Skip WAV header (44 bytes) and read PCM data
-      final pcmData = bytes.sublist(44);
-      final samples = <int>[];
-
-      // Convert bytes to 16-bit signed integers (little-endian)
-      for (int i = 0; i < pcmData.length - 1; i += 2) {
-        final sample = (pcmData[i + 1] << 8) | pcmData[i];
-        samples.add(sample < 32768 ? sample : sample - 65536); // Convert to signed
-      }
-
-      if (samples.isEmpty) return List.filled(numSamples, 0.0);
-
-      // Calculate RMS amplitude for each bucket
-      final bucketSize = (samples.length / numSamples).ceil();
-      final waveform = <double>[];
-
-      for (int i = 0; i < numSamples; i++) {
-        final start = i * bucketSize;
-        final end = min(start + bucketSize, samples.length);
-        final bucket = samples.sublist(start, end);
-
-        if (bucket.isEmpty) {
-          waveform.add(0.0);
-          continue;
+      if (_playingReadingId == readingId) {
+        if (_audioPlaying) {
+          await _audioPlayer.pause();
+        } else {
+          await _audioPlayer.resume();
         }
-
-        // Calculate RMS
-        double sumSquares = 0.0;
-        for (final sample in bucket) {
-          sumSquares += sample * sample;
-        }
-        final rms = sqrt(sumSquares / bucket.length);
-        final normalized = (rms / 32768.0).clamp(0.0, 1.0); // Normalize to 0.0-1.0
-        waveform.add(normalized);
+        return;
       }
+      setState(() {
+        _playingReadingId = readingId;
+        _audioPlaying = false;
+      });
+      final response = await http.get(Uri.parse(url))
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+        await _audioPlayer.play(BytesSource(response.bodyBytes));
+      } else {
+        await _audioPlayer.play(UrlSource(url));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Unable to play this audio recording.'),
+        backgroundColor: Color(0xFFD63031),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
 
-      return waveform;
-    } catch (e) {
-      return List.filled(numSamples, 0.0);
+  Future<void> _deleteSessionFromHistory(
+      String sessionId, String sessionName) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Delete Session?',
+          style: TextStyle(
+            color: Color(0xFF0D3B66),
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Text(
+          'This will permanently delete "$sessionName" '
+          'and all its readings.',
+          style: const TextStyle(color: Color(0xFF5E7A99)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel',
+                style: TextStyle(color: Color(0xFF5E7A99))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD63031),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final ok = await ApiService.deleteSession(sessionId);
+    if (!mounted) return;
+
+    if (ok) {
+      setState(() =>
+          _sessions.removeWhere((s) => s['id'] == sessionId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Session deleted'),
+          backgroundColor: Color(0xFF0D9E8A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to delete session'),
+          backgroundColor: Color(0xFFD63031),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -276,7 +392,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-            onPressed: () { _fetch(); _fetchSummary(); },
+            onPressed: () { _fetch(); _fetchSummary(); _fetchSessions(); },
           ),
         ],
         bottom: TabBar(
@@ -285,6 +401,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white60,
           tabs: const [
+            Tab(icon: Icon(Icons.folder_special_rounded, size: 18), text: 'Sessions'),
             Tab(icon: Icon(Icons.list_rounded, size: 18), text: 'List'),
             Tab(icon: Icon(Icons.show_chart_rounded, size: 18), text: 'Trend'),
             Tab(icon: Icon(Icons.compare_rounded, size: 18), text: 'Compare'),
@@ -292,7 +409,12 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
         ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: Color(0xFF1A8FD1),
+              ),
+            )
           : _error != null
               ? Center(child: Text(_error!, style: const TextStyle(color: Color(0xFFD63031))))
               : Column(children: [
@@ -300,7 +422,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
                   _buildFilterChips(),
                   Expanded(child: TabBarView(
                     controller: _tabCtrl,
-                    children: [_buildList(), _buildTrendChart(), _buildCompareChart()],
+                    children: [_buildSessions(), _buildList(), _buildTrendChart(), _buildCompareChart()],
                   )),
                 ]),
     );
@@ -365,6 +487,276 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
     );
   }
 
+  Widget _buildSessions() {
+    if (_sessionsLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_sessions.isEmpty) {
+      return const Center(
+        child: Text('No sessions recorded for this patient',
+            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+      itemCount: _sessions.length,
+      itemBuilder: (_, i) {
+        final session = _sessions[i];
+        final sessionId = session['id'] as String? ?? '';
+        final rawDeviceName = session['device_name'] as String?;
+        final rawDeviceId   = session['device_id']   as String? ?? '';
+        // Use device_name if available, fall back to shortened device_id
+        final deviceName = (rawDeviceName != null && rawDeviceName.isNotEmpty)
+            ? rawDeviceName
+            : rawDeviceId.length > 12
+                ? rawDeviceId.substring(0, 12)
+                : rawDeviceId.isNotEmpty
+                    ? rawDeviceId
+                    : 'Unknown Device';
+        final sessionName = session['session_name'] as String?
+            ?? 'Session $sessionId';
+        final paramsRecorded = (session['params_recorded'] as List?)
+            ?.cast<String>() ?? [];
+        final isAudioSession = paramsRecorded.contains('AUDIO') ||
+            sessionName.toLowerCase().contains('audio') ||
+            (session['reading_count'] as int? ?? 0) > 0 &&
+                paramsRecorded.isEmpty;
+        final startStr = session['start_time'] as String? ?? '';
+        final endStr = session['end_time'] as String?;
+        final readingCount = session['reading_count'] as int? ?? 0;
+
+        String startLabel = startStr;
+        String startTimeFormatted = startStr;
+        try {
+          final dt = DateTime.parse(startStr).toLocal();
+          startLabel = '${dt.day}/${dt.month}/${dt.year} '
+              '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+          startTimeFormatted = dt.toIso8601String();
+        } catch (_) {}
+
+        String endLabel = '';
+        if (endStr != null && endStr.isNotEmpty) {
+          try {
+            final dt = DateTime.parse(endStr).toLocal();
+            endLabel = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+          } catch (_) {}
+        }
+
+        // Calculate duration if both start and end times are available
+        String durationLabel = '0m';
+        if (endStr != null && endStr.isNotEmpty) {
+          try {
+            final start = DateTime.parse(startStr);
+            final end = DateTime.parse(endStr);
+            final duration = end.difference(start);
+            final minutes = duration.inMinutes;
+            final seconds = duration.inSeconds % 60;
+            durationLabel = '$minutes' + (seconds > 0 ? 'm ${seconds}s' : 'm');
+          } catch (_) {}
+        }
+
+        return GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => SessionDetailScreen(
+                sessionId: sessionId,
+                deviceName: deviceName,
+                startLabel: startLabel,
+                startTimeStr: startTimeFormatted,
+                endTimeStr: endStr ?? '',
+                params: const [],
+                initialTabIndex: 0,
+              ),
+            ),
+          ),
+          child: Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            elevation: 2,
+            shadowColor: const Color(0xFF1A8FD1).withOpacity(0.10),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ── Header ──────────────────────────────────
+                  Row(
+                    children: [
+                      Container(
+                        width: 42, height: 42,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A8FD1).withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: const Icon(Icons.folder_special_rounded,
+                            color: Color(0xFF1A8FD1), size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              sessionName,
+                              style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0D3B66)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              startLabel,
+                              style: TextStyle(
+                                  fontSize: 11, color: Colors.grey[500]),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9E8A).withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'COMPLETED',
+                          style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0D9E8A)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // ── Device name row ──────────────────────────
+                  Row(
+                    children: [
+                      const Icon(Icons.memory_rounded,
+                          size: 13, color: Color(0xFF5E7A99)),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Recorded from: $deviceName',
+                          style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF5E7A99),
+                              fontWeight: FontWeight.w500),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // ── Stats chips ──────────────────────────────
+                  Row(
+                    children: [
+                      _sessionChip(Icons.data_usage_rounded,
+                          '$readingCount readings'),
+                      const SizedBox(width: 8),
+                      _sessionChip(Icons.timer_rounded, durationLabel),
+                      if (endStr != null && endStr.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _sessionChip(
+                            Icons.stop_circle_outlined, 'End $endLabel'),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── Action buttons ───────────────────────────
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => SessionDetailScreen(
+                                sessionId: sessionId,
+                                deviceName: sessionName,
+                                startLabel: startLabel,
+                                startTimeStr: startTimeFormatted,
+                                endTimeStr: endStr ?? '',
+                                params: const [],
+                                initialTabIndex: 0,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(
+                              Icons.play_circle_outline_rounded, size: 16),
+                          label: const Text('View Session'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1A8FD1),
+                            side: BorderSide(
+                                color: const Color(0xFF1A8FD1)
+                                    .withOpacity(0.4)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10)),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => _deleteSessionFromHistory(
+                            sessionId, sessionName),
+                        icon: const Icon(Icons.delete_outline_rounded,
+                            size: 16),
+                        label: const Text('Delete'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFD63031),
+                          side: BorderSide(
+                              color:
+                                  const Color(0xFFD63031).withOpacity(0.4)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 8, horizontal: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sessionChip(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A8FD1).withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: const Color(0xFF1A8FD1)),
+          const SizedBox(width: 4),
+          Text(label,
+              style: const TextStyle(fontSize: 10, color: Color(0xFF1A8FD1),
+                  fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildList() {
     final rows = _filtered;
     if (rows.isEmpty) return const Center(child: Text('No readings found',
@@ -415,28 +807,63 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
                   Text('${(value as num).toStringAsFixed(1)} $unit',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
               ]),
-              if (type == 'AUDIO' && r['audio_data'] != null) ...[
-                const SizedBox(height: 8),
-                const Text('Audio Waveform', style: TextStyle(fontSize: 10, color: Colors.grey)),
-                const SizedBox(height: 4),
-                SizedBox(
-                  height: 60,
-                  child: Row(
-                    children: _extractWaveformFromAudio(r['audio_data'] as String).map((amp) {
-                      return Expanded(
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 1),
-                          decoration: BoxDecoration(
-                            color: color.withOpacity(0.3),
-                            borderRadius: BorderRadius.circular(2),
+              if (type == 'AUDIO') ...[
+                const SizedBox(height: 10),
+                // Show waveform from signal_points (what the API actually returns)
+                Builder(builder: (context) {
+                  final rawSignal = r['signal_points'];
+                  final signalPoints = rawSignal is List
+                      ? rawSignal.map((e) => (e as num).toDouble()).toList()
+                      : <double>[];
+                  final audioFilePath = r['audio_file_path'] as String?;
+                  final readingId = r['id'] as String? ?? '';
+                  final isThisPlaying = _playingReadingId == readingId;
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (signalPoints.isNotEmpty) ...[
+                        Text('Waveform',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: color)),
+                        const SizedBox(height: 6),
+                        _buildMiniWaveform(signalPoints, color),
+                        const SizedBox(height: 8),
+                      ] else ...[
+                        Text('No waveform data stored',
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.grey[400])),
+                        const SizedBox(height: 8),
+                      ],
+                      if (audioFilePath != null && audioFilePath.isNotEmpty)
+                        Row(children: [
+                          ElevatedButton.icon(
+                            onPressed: () => _toggleAudioReading(readingId, audioFilePath),
+                            icon: Icon(
+                              isThisPlaying && _audioPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 16,
+                            ),
+                            label: Text(
+                              isThisPlaying && _audioPlaying ? 'Pause' : 'Play',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: color,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 7),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
                           ),
-                          height: amp * 60,
-                          alignment: Alignment.bottomCenter,
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
+                        ]),
+                    ],
+                  );
+                }),
               ],
             ],
           ),
@@ -447,6 +874,50 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
 
   Widget _buildTrendChart() {
     final activeType = _filterType ?? _readingTypes.firstOrNull ?? '';
+    // For AUDIO type, redirect user to Sessions tab with a clear message
+    if (activeType.toUpperCase() == 'AUDIO') {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.graphic_eq_rounded,
+                  size: 56, color: Color(0xFF1A8FD1)),
+              const SizedBox(height: 16),
+              const Text(
+                'Audio recordings are shown as waveforms,\nnot numeric trend charts.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 15,
+                    color: Color(0xFF0D3B66),
+                    fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Open a session to play back and view\nthe audio waveform.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: Color(0xFF5E7A99)),
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => _tabCtrl.animateTo(0),
+                icon: const Icon(Icons.folder_special_rounded, size: 18),
+                label: const Text('Go to Sessions'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1A8FD1),
+                  side: const BorderSide(color: Color(0xFF1A8FD1)),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (activeType.isEmpty) return const Center(child: Text(
         'Select a reading type filter above', style: TextStyle(color: Color(0xFF5E7A99))));
 

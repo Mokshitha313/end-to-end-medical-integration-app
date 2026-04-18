@@ -4,6 +4,7 @@ import '../models/session_model.dart';
 import '../services/api_service.dart';
 import '../services/device_connection_service.dart';
 import 'add_edit_patient_screen.dart';
+import 'audio_recording_screen.dart';
 import 'live_data_screen.dart';
 import 'patient_history_screen.dart';
 import 'required_device_connection_screen.dart';
@@ -126,6 +127,125 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     }
   }
 
+  Future<void> _showRecordingOptions() async {
+    final deviceService = DeviceConnectionService.instance;
+
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36, height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Start Recording',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0D3B66)),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'for ${widget.patient.name}',
+                style: const TextStyle(
+                    fontSize: 13, color: Color(0xFF5E7A99)),
+              ),
+              const SizedBox(height: 20),
+              // Sensor recording (numeric/DHT11)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _openRecordingFromFab();
+                },
+                icon: const Icon(Icons.show_chart_rounded, size: 20),
+                label: const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Sensor Recording',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      Text('Temperature, HR, SpO2 etc.',
+                          style: TextStyle(fontSize: 11,
+                              color: Color(0xFF5E7A99))),
+                    ],
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1A8FD1),
+                  side: BorderSide(
+                      color: const Color(0xFF1A8FD1).withOpacity(0.4)),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Audio recording (WAV waveform)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AudioRecordingScreen(
+                        device: deviceService.connectedDevice,
+                        patient: widget.patient,
+                      ),
+                    ),
+                  );
+                  if (mounted) {
+                    _loadSessions();
+                    _loadReadingCount();
+                  }
+                },
+                icon: const Icon(Icons.graphic_eq_rounded, size: 20),
+                label: const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Audio Recording',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      Text('Capture WAV audio from sensor or mic',
+                          style: TextStyle(fontSize: 11,
+                              color: Color(0xFF5E7A99))),
+                    ],
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF5E7A99),
+                  side: BorderSide(
+                      color: const Color(0xFF5E7A99).withOpacity(0.4)),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.patient;
@@ -135,7 +255,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(right: 8, bottom: 8),
         child: FloatingActionButton(
-          onPressed: _openRecordingFromFab,
+          onPressed: _showRecordingOptions,
           backgroundColor: const Color(0xFFD63031),
           foregroundColor: Colors.white,
           tooltip: 'Start Recording',

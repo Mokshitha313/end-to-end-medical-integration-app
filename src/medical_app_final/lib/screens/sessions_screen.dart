@@ -257,6 +257,13 @@ class _SessionsScreenState extends State<SessionsScreen> {
       children: const [
         SizedBox(height: 120),
         Center(
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Color(0xFF1A8FD1),
+          ),
+        ),
+        SizedBox(height: 16),
+        Center(
           child: Text(
             'Loading recordings...',
             style: TextStyle(color: Color(0xFF5E7A99), fontSize: 14),
@@ -335,9 +342,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
   Widget _buildSessionCard(Map<String, dynamic> session) {
     final sessionId   = (session['id'] ?? session['session_id'])?.toString() ?? '';
     final deviceName  = (session['session_name'] ?? session['device_name'] ?? session['device_id']) as String? ?? 'Unknown';
-    final sessionNameLower = deviceName.trim().toLowerCase();
-    final isAudioOrUnassignedNamed =
-        sessionNameLower.startsWith('audio') || sessionNameLower.startsWith('unassigned');
     final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
     final notes = (session['notes'] as String?) ?? '';
     final durationFromNotes = RegExp(r'Duration:\s*(\d+)s', caseSensitive: false)
@@ -426,7 +430,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 startTimeStr: startStr,
                 endTimeStr: endStr ?? '',
                 params:     params,
-                initialTabIndex: widget.unassignedOnly && isAudioOrUnassignedNamed ? 2 : 0,
+                initialTabIndex: 0,
                 unassignedOnly: widget.unassignedOnly,
               ),
             ),
@@ -538,17 +542,13 @@ class _SessionsScreenState extends State<SessionsScreen> {
                               startTimeStr: startStr,
                               endTimeStr: endStr ?? '',
                               params:     params,
-                              initialTabIndex: widget.unassignedOnly && isAudioOrUnassignedNamed ? 2 : 0,
+                              initialTabIndex: 0,
                               unassignedOnly: widget.unassignedOnly,
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.visibility_rounded, size: 16),
-                        label: Text(
-                          widget.unassignedOnly && isAudioOrUnassignedNamed
-                              ? 'Playback'
-                              : 'View',
-                        ),
+                        icon: const Icon(Icons.play_circle_outline_rounded, size: 16),
+                        label: const Text('Playback'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1A8FD1),
                           side: BorderSide(
@@ -665,22 +665,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   late TabController _tabCtrl;
   String? _selectedParam;
 
-  bool get _isUnassignedNamedSession {
-    if (!widget.unassignedOnly) return false;
-    return widget.deviceName.trim().toLowerCase().startsWith('unassigned');
-  }
-
-  bool get _showChartsTab => !widget.unassignedOnly || _isUnassignedNamedSession;
-
-  bool get _showLiveAnalysisTab => widget.unassignedOnly && _isUnassignedNamedSession;
-
-  int get _tabCount => _showLiveAnalysisTab ? 3 : (_showChartsTab ? 2 : 1);
-
   @override
   void initState() {
     super.initState();
-    final initialIndex = widget.initialTabIndex.clamp(0, _tabCount - 1);
-    _tabCtrl = TabController(length: _tabCount, vsync: this, initialIndex: initialIndex);
+    final initialIndex = widget.initialTabIndex.clamp(0, 2);
+    // For sessions opened from AudioRecordingScreen submit, start on Chart tab.
+    // For all other cases, use the passed initialTabIndex.
+    _tabCtrl = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: initialIndex.clamp(0, 1),
+    );
     if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
     _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -911,6 +906,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     return _readings.where((r) => r['reading_type'] == _selectedParam).toList();
   }
 
+  bool get _isAudioOnlySession {
+    if (_readings.isEmpty) return false;
+    return _readings.every((r) {
+      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
+      final hasAudioPath = (r['audio_file_path'] as String?)?.trim().isNotEmpty == true;
+      return type == 'AUDIO' || hasAudioPath;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -935,37 +939,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           indicatorColor: Colors.white,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white60,
-          tabs: _showLiveAnalysisTab
-              ? const [
-                  Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
-                  Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
-                  Tab(icon: Icon(Icons.graphic_eq_rounded), text: 'Live Analysis'),
-                ]
-              : _showChartsTab
-                  ? const [
-                      Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
-                      Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
-                    ]
-                  : const [
-                      Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
-                    ],
+          tabs: const [
+            Tab(icon: Icon(Icons.show_chart_rounded), text: 'Chart'),
+            Tab(icon: Icon(Icons.list_rounded), text: 'Readings'),
+          ],
         ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: Color(0xFF1A8FD1),
+              ),
+            )
           : _error != null
               ? _buildError()
               : Column(
                   children: [
-                    if (_showChartsTab) _buildParamSelector(),
+                    _buildParamSelector(),
                     Expanded(
                       child: TabBarView(
                         controller: _tabCtrl,
-                        children: _showLiveAnalysisTab
-                            ? [_buildChart(), _buildList(), _buildLiveAnalysis()]
-                            : _showChartsTab
-                                ? [_buildChart(), _buildList()]
-                                : [_buildList()],
+                        children: [_buildChart(), _buildList()],
                       ),
                     ),
                   ],
@@ -999,6 +994,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildParamSelector() {
+    // Hide the param selector entirely for audio-only sessions.
+    // The AUDIO chip is confusing and serves no purpose when there
+    // is only one type of data to display.
+    final hasAudioReadings = _readings.any((r) =>
+        (r['reading_type'] as String?)?.toUpperCase() == 'AUDIO');
+    if (hasAudioReadings) return const SizedBox.shrink();
+
     final params = _availableParams;
     if (params.isEmpty) return const SizedBox.shrink();
     return SingleChildScrollView(
@@ -1033,10 +1035,20 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildChart() {
-    if ((_selectedParam ?? '').toUpperCase() == 'AUDIO' && _showLiveAnalysisTab) {
-      return _buildChartAudioGraphOnly();
+    // Check for audio readings first — use broader check than _isAudioOnlySession
+    // because audio_file_path may not be populated in the backend response.
+    final hasAudioReadings = _readings.any((r) {
+      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
+      return type == 'AUDIO';
+    });
+
+    if (hasAudioReadings || _isAudioOnlySession) {
+      // Delegate to the same rendering logic as Live Analysis tab (which works)
+      // so Chart and Live Analysis show the same waveform+playback view.
+      return _buildAudioChartView();
     }
 
+    // ── Numeric chart path (unchanged from before) ──────────────────────
     final data = _paramReadings;
     if (data.isEmpty) {
       return Center(
@@ -1046,120 +1058,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               : 'No data for $_selectedParam',
           style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
         ),
-      );
-    }
-
-    if ((_selectedParam ?? '').toUpperCase() == 'AUDIO') {
-      final audioColor = _paramColor('AUDIO');
-      return ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        itemCount: data.length,
-        itemBuilder: (_, i) {
-          final rec = data[i];
-          final recId = rec['id'] as String? ?? '$i';
-          final audioPath = rec['audio_file_path'] as String?;
-          final rawSignal = rec['signal_points'];
-          final samples = rawSignal != null
-              ? (rawSignal as List).map((e) => (e as num).toDouble()).toList()
-              : <double>[];
-          final dur = (rec['value'] as num?)?.toDouble();
-          final ts = rec['timestamp'] as String? ?? '';
-
-          String timeLabel = ts;
-          try {
-            final dt = DateTime.parse(ts).toLocal();
-            timeLabel = '${dt.day.toString().padLeft(2, '0')}/'
-                '${dt.month.toString().padLeft(2, '0')}/${dt.year} '
-                '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-          } catch (_) {}
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: audioColor.withOpacity(0.2)),
-              boxShadow: [
-                BoxShadow(
-                  color: audioColor.withOpacity(0.06),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.graphic_eq_rounded, color: audioColor, size: 16),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Recording ${i + 1}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: audioColor,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (dur != null)
-                      Text(
-                        '${dur.toStringAsFixed(0)} sec',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(timeLabel,
-                    style: TextStyle(fontSize: 11, color: Colors.grey[400])),
-                if (samples.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _buildAudioWaveform(samples, audioColor,
-                      readingId: recId, height: 56),
-                ] else
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('No waveform data',
-                        style: TextStyle(fontSize: 11, color: Colors.grey[400])),
-                  ),
-                if (_playingId == recId) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '${_formatDuration(_audioPosition)} / ${_formatDuration(_audioDuration)}',
-                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                  ),
-                ],
-                if (audioPath != null && audioPath.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    onPressed: () => _toggleAudio(recId, audioPath),
-                    icon: Icon(
-                      _playingId == recId && _audioPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 16,
-                    ),
-                    label: Text(
-                      _playingId == recId && _audioPlaying ? 'Pause' : 'Play',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: audioColor,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
       );
     }
 
@@ -1179,13 +1077,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
 
     if (spots.isEmpty) {
-      return const Center(child: Text('No numeric data',
-          style: TextStyle(color: Color(0xFF5E7A99))));
+      return const Center(
+          child: Text('No numeric data',
+              style: TextStyle(color: Color(0xFF5E7A99))));
     }
 
     final pad = ((maxY - minY) * 0.15).clamp(1.0, double.infinity);
-
-    // Summary stats
     final values = spots.map((s) => s.y).toList();
     final avg = values.reduce((a, b) => a + b) / values.length;
     final unit = (data.first['unit'] as String?) ?? '';
@@ -1194,7 +1091,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         children: [
-          // ── Stats summary row ──────────────────────────────────────────
           Row(
             children: [
               _miniStat('Min', minY.toStringAsFixed(1), color),
@@ -1208,7 +1104,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             ],
           ),
           const SizedBox(height: 14),
-          // ── Chart ──────────────────────────────────────────────────────
           Expanded(
             child: LineChart(
               LineChartData(
@@ -1236,31 +1131,26 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                       interval: (spots.length / 5).ceilToDouble().clamp(1, 9999),
                       getTitlesWidget: (v, _) {
                         final idx = v.toInt();
-                        if (idx < 0 || idx >= times.length) {
-                          return const Text('');
-                        }
+                        if (idx < 0 || idx >= times.length) return const Text('');
                         try {
                           final dt = DateTime.parse(times[idx]).toLocal();
                           return Text(
-                            '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}',
-                            style: const TextStyle(
-                                fontSize: 9, color: Color(0xFF5E7A99)),
+                            '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}',
+                            style: const TextStyle(fontSize: 9, color: Color(0xFF5E7A99)),
                           );
                         } catch (_) {
                           return Text('${idx + 1}',
-                              style: const TextStyle(
-                                  fontSize: 9, color: Color(0xFF5E7A99)));
+                              style: const TextStyle(fontSize: 9, color: Color(0xFF5E7A99)));
                         }
                       },
                     ),
                   ),
-                  topTitles:   const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                   rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                 ),
                 borderData: FlBorderData(
                     show: true,
-                    border: Border.all(
-                        color: Colors.grey.withOpacity(0.2), width: 1)),
+                    border: Border.all(color: Colors.grey.withOpacity(0.2), width: 1)),
                 minY: minY - pad,
                 maxY: maxY + pad,
                 lineBarsData: [
@@ -1277,8 +1167,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                           strokeWidth: 1.5,
                           strokeColor: Colors.white),
                     ),
-                    belowBarData: BarAreaData(
-                        show: true, color: color.withOpacity(0.1)),
+                    belowBarData: BarAreaData(show: true, color: color.withOpacity(0.1)),
                   ),
                 ],
                 lineTouchData: const LineTouchData(enabled: false),
@@ -1287,75 +1176,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildChartAudioGraphOnly() {
-    final audioReadings = _readings.where((r) {
-      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
-      return type == 'AUDIO' || (r['audio_file_path'] as String?)?.isNotEmpty == true;
-    }).toList();
-
-    final viableReadings = audioReadings.where((r) {
-      final rawSignal = r['signal_points'];
-      final hasSignal = rawSignal is List && rawSignal.isNotEmpty;
-      return hasSignal || _resolveAudioPathFromReading(r) != null;
-    }).toList();
-
-    if (audioReadings.isEmpty || viableReadings.isEmpty) {
-      return FutureBuilder<Map<String, dynamic>?>(
-        future: _latestDeviceAudioFuture,
-        builder: (context, snapshot) {
-          final fallback = snapshot.data;
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-          }
-          if (fallback == null) {
-            return const Center(
-              child: Text(
-                'No matching audio found for this session window',
-                style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
-              ),
-            );
-          }
-          return FutureBuilder<List<double>>(
-            future: _samplesFutureFor(fallback),
-            builder: (context, sampleSnap) {
-              final samples = sampleSnap.data ?? const <double>[];
-              final color = _paramColor('AUDIO');
-              if (sampleSnap.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-              }
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: SizedBox(
-                  height: 300,
-                  child: _buildSignalChart(samples, color),
-                ),
-              );
-            },
-          );
-        },
-      );
-    }
-
-    final selected = viableReadings.first;
-    return FutureBuilder<List<double>>(
-      future: _samplesFutureFor(selected),
-      builder: (context, snapshot) {
-        final samples = snapshot.data ?? const <double>[];
-        final color = _paramColor('AUDIO');
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-        }
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: SizedBox(
-            height: 300,
-            child: _buildSignalChart(samples, color),
-          ),
-        );
-      },
     );
   }
 
@@ -1507,7 +1327,75 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildLiveAnalysis() {
+  /// Shared audio waveform view used by BOTH Chart tab and Live Analysis tab.
+  /// This is the single source of truth for audio display so both tabs
+  /// always show the same data.
+  Widget _buildAudioChartView() {
+    final audioReadings = _readings.where((r) {
+      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
+      return type == 'AUDIO';
+    }).toList();
+
+    final viableReadings = audioReadings.where((r) {
+      final rawSignal = r['signal_points'];
+      final hasSignal = rawSignal is List && rawSignal.isNotEmpty;
+      final hasPath = _resolveAudioPathFromReading(r) != null;
+      return hasSignal || hasPath;
+    }).toList();
+
+    if (viableReadings.isNotEmpty) {
+      return _buildAudioWaveformCard(
+        viableReadings.first,
+        isAudioOnlySession: true,
+      );
+    }
+    if (audioReadings.isNotEmpty) {
+      return _buildAudioWaveformCard(
+        audioReadings.first,
+        isAudioOnlySession: true,
+      );
+    }
+
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _latestDeviceAudioFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Color(0xFF1A8FD1),
+            ),
+          );
+        }
+        final fallback = snapshot.data;
+        if (fallback == null) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.graphic_eq_rounded,
+                    size: 56, color: Color(0xFFDDE4EB)),
+                const SizedBox(height: 16),
+                const Text(
+                  'No audio waveform available\nfor this session.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Color(0xFF5E7A99), fontSize: 15),
+                ),
+              ],
+            ),
+          );
+        }
+        return _buildAudioWaveformCard(
+          fallback,
+          isAudioOnlySession: true,
+        );
+      },
+    );
+  }
+
+  Widget _buildAudioOnlyChart() {
+    // For audio-only sessions in Chart tab, show waveform + playback buttons
     final audioReadings = _readings.where((r) {
       final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
       return type == 'AUDIO' || (r['audio_file_path'] as String?)?.isNotEmpty == true;
@@ -1530,21 +1418,29 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           if (fallback == null) {
             return const Center(
               child: Text(
-                'No matching audio found for this session window',
+                'No audio found for this session',
                 style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
               ),
             );
           }
-          return _buildFallbackDeviceAudio(fallback);
+          return _buildAudioWaveformCard(fallback, isAudioOnlySession: true);
         },
       );
     }
 
     final selected = viableReadings.first;
+    return _buildAudioWaveformCard(selected, isAudioOnlySession: true);
+  }
+
+  Widget _buildAudioWaveformCard(
+    Map<String, dynamic> selected, {
+    bool isAudioOnlySession = false,
+    String cardTitle = 'Waveform',
+  }) {
     return FutureBuilder<List<double>>(
       future: _samplesFutureFor(selected),
       builder: (context, snapshot) {
-        final recId = selected['id'] as String? ?? 'live-analysis';
+        final recId = selected['id'] as String? ?? 'audio-chart';
         final audioPath = _resolveAudioPathFromReading(selected);
         final dur = (selected['value'] as num?)?.toDouble();
         final ts = selected['timestamp'] as String? ?? '';
@@ -1585,7 +1481,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                       Icon(Icons.graphic_eq_rounded, color: color, size: 16),
                       const SizedBox(width: 6),
                       Text(
-                        'Live Analysis',
+                        cardTitle,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -1671,6 +1567,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         );
       },
     );
+  }
+
+  Widget _buildLiveAnalysis() {
+    return _buildAudioChartView();
   }
 
   Widget _buildFallbackDeviceAudio(Map<String, dynamic> selected) {
@@ -1925,6 +1825,42 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildList() {
+    if (_isAudioOnlySession) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.graphic_eq_rounded, size: 54, color: Color(0xFF1A8FD1)),
+              const SizedBox(height: 12),
+              const Text(
+                'Audio session — use the Chart tab to view waveform and play back the recording.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF0D3B66),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                ),
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => _tabCtrl.animateTo(0),
+                icon: const Icon(Icons.show_chart_rounded, size: 18),
+                label: const Text('Go to Chart'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1A8FD1),
+                  side: const BorderSide(color: Color(0xFF1A8FD1)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final data = _paramReadings;
     if (data.isEmpty) {
       return const Center(

@@ -450,13 +450,17 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage>
+    with TickerProviderStateMixin {
   static const bool _showPatientHistoryAction    = false;
   static const bool _showRecordedSessionsAction  = false;
   static const bool _showReadingHistoryAction     = false;
 
   int  _readingCount = 0;
   bool _loadingCount = true;
+
+  late AnimationController _pulseAnimationController;
+  late Animation<double> _pulseAnimation;
 
   StreamSubscription<bool>? _recordingSub;
   StreamSubscription<bool>? _connectionSub;
@@ -467,18 +471,29 @@ class _DashboardPageState extends State<DashboardPage> {
     super.initState();
     _loadStats();
 
+    // Setup pulsing animation for FAB during recording
+    _pulseAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 1200),
+      vsync: this,
+    );
+    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
+      CurvedAnimation(parent: _pulseAnimationController, curve: Curves.easeInOut),
+    );
+
     _recordingSub = RecordingStateService.instance.recordingStream.listen((_) {
       if (!mounted) return;
-      setState(() {});
       if (RecordingStateService.instance.isRecording) {
+        _pulseAnimationController.repeat(reverse: true);
         _elapsedTimer?.cancel();
         _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
           if (mounted) setState(() {});
         });
       } else {
+        _pulseAnimationController.stop();
         _elapsedTimer?.cancel();
         _elapsedTimer = null;
       }
+      if (mounted) setState(() {});
     });
 
     _connectionSub = DeviceConnectionService.instance.connectionStateStream.listen((_) {
@@ -486,6 +501,7 @@ class _DashboardPageState extends State<DashboardPage> {
     });
 
     if (RecordingStateService.instance.isRecording) {
+      _pulseAnimationController.repeat(reverse: true);
       _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
@@ -494,6 +510,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   void dispose() {
+    _pulseAnimationController.dispose();
     _recordingSub?.cancel();
     _connectionSub?.cancel();
     _elapsedTimer?.cancel();
@@ -610,13 +627,16 @@ class _DashboardPageState extends State<DashboardPage> {
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(right: 8, bottom: 8),
-        child: FloatingActionButton(
-          onPressed: _openRecordingFromFab,
-          backgroundColor: isRecording ? const Color(0xFF0D3B66) : const Color(0xFFD63031),
-          foregroundColor: Colors.white,
-          tooltip: isRecording ? 'Back to Recording' : 'Start Recording',
-          child: Icon(
-            isRecording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded,
+        child: ScaleTransition(
+          scale: isRecording ? _pulseAnimation : AlwaysStoppedAnimation(1.0),
+          child: FloatingActionButton(
+            onPressed: _openRecordingFromFab,
+            backgroundColor: isRecording ? const Color(0xFFD63031) : const Color(0xFFD63031),
+            foregroundColor: Colors.white,
+            tooltip: isRecording ? 'Back to Recording' : 'Start Recording',
+            child: Icon(
+              isRecording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded,
+            ),
           ),
         ),
       ),
@@ -737,14 +757,12 @@ class _DashboardPageState extends State<DashboardPage> {
                   icon: Icons.folder_special_rounded, color: const Color(0xFFD63031),
                   title: 'Recorded Sessions', subtitle: 'View sessions recorded from START to STOP',
                   onTap: () async {
-                    final patient = await Navigator.push<PatientModel>(context,
-                        MaterialPageRoute(builder: (_) => const PatientSelectorScreen(
-                            title: 'Select Patient for Sessions')));
-                    if (patient != null && mounted) {
-                      await Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => SessionsScreen(preSelectedPatient: patient)))
-                          .then((_) => _loadStats());
-                    }
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SessionsScreen(),
+                      ),
+                    ).then((_) => _loadStats());
                   },
                 ),
                 const SizedBox(height: 14),
@@ -767,7 +785,6 @@ class _DashboardPageState extends State<DashboardPage> {
                 title: 'Audio Recording',
                 subtitle: 'Capture one WAV draft, preview locally, then submit',
                 onTap: () async {
-                  // Make patient selection optional
                   final patient = await Navigator.push<PatientModel>(
                     context,
                     MaterialPageRoute(
@@ -785,7 +802,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     MaterialPageRoute(
                       builder: (_) => AudioRecordingScreen(
                         device: DeviceConnectionService.instance.connectedDevice,
-                        patient: patient, // Can be null
+                        patient: patient,
                       ),
                     ),
                   ).then((_) => _loadStats());

@@ -46,6 +46,15 @@ class _RequiredDeviceConnectionScreenState
   }
 
   Future<void> _connectSavedDevice(SavedDeviceInfo saved) async {
+    if (saved.type == SavedDeviceInfo.typeWifi) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => WifiConnectScreen(initialSsid: saved.id),
+        ),
+      );
+      return;
+    }
+
     final model = BluetoothDeviceModel(
       name: saved.name,
       id: saved.id,
@@ -71,9 +80,9 @@ class _RequiredDeviceConnectionScreenState
     }
   }
 
-  Future<void> _openWifiConnect() async {
+  Future<void> _openWifiConnect([String? initialSsid]) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const WifiConnectScreen()),
+      MaterialPageRoute(builder: (_) => WifiConnectScreen(initialSsid: initialSsid)),
     );
     // WifiConnectScreen navigates to DashboardPage directly on success,
     // so no further navigation needed here.
@@ -201,22 +210,27 @@ class _RequiredDeviceConnectionScreenState
                 )
               else
                 ...savedDevices.map((saved) {
+                  final isWifi = saved.type == SavedDeviceInfo.typeWifi;
                   return Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     child: Material(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
                       child: ListTile(
-                        leading: const Icon(
-                          Icons.memory_rounded,
-                          color: Color(0xFF1A8FD1),
+                        leading: Icon(
+                          isWifi ? Icons.wifi_rounded : Icons.memory_rounded,
+                          color: const Color(0xFF1A8FD1),
                         ),
                         title: Text(saved.name),
-                        subtitle: Text(saved.id),
+                        subtitle: Text(
+                          isWifi ? 'WiFi network' : 'Bluetooth device',
+                          style: const TextStyle(color: Color(0xFF5E7A99)),
+                        ),
                         trailing: PopupMenuButton<String>(
                           onSelected: (value) async {
                             if (value == 'forget') {
-                              await DeviceConnectionService.instance.forgetSavedDevice(saved.id);
+                              await DeviceConnectionService.instance.forgetSavedDevice(
+                                  saved.id, saved.type);
                               if (!mounted) return;
                               setState(() {});
                             }

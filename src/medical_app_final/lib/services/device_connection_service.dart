@@ -18,19 +18,25 @@ enum DeviceConnectionStatus {
 enum ConnectionType { none, bluetooth, wifi }
 
 class SavedDeviceInfo {
+  static const String typeBle = 'ble';
+  static const String typeWifi = 'wifi';
+
   final String id;
   final String name;
+  final String type;
   final DateTime lastConnectedAt;
 
   const SavedDeviceInfo({
     required this.id,
     required this.name,
+    required this.type,
     required this.lastConnectedAt,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'type': type,
         'last_connected_at': lastConnectedAt.toIso8601String(),
       };
 
@@ -38,6 +44,7 @@ class SavedDeviceInfo {
     return SavedDeviceInfo(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? 'Unknown Device',
+      type: json['type'] as String? ?? SavedDeviceInfo.typeBle,
       lastConnectedAt: DateTime.tryParse(
             json['last_connected_at'] as String? ?? '',
           ) ??
@@ -50,7 +57,7 @@ class DeviceConnectionService {
   DeviceConnectionService._();
   static final DeviceConnectionService instance = DeviceConnectionService._();
 
-  static const String _savedDevicesKey = 'saved_ble_devices';
+  static const String _savedDevicesKey = 'saved_devices';
 
   final StreamController<bool> _connectionStateController =
       StreamController<bool>.broadcast();
@@ -78,6 +85,10 @@ class DeviceConnectionService {
   WifiDeviceModel? get connectedWifiDevice => _connectedWifiDevice;
   BluetoothDeviceModel? get pendingDevice => _pendingDevice;
   List<SavedDeviceInfo> get savedDevices => List.unmodifiable(_savedDevices);
+  List<SavedDeviceInfo> get savedBluetoothDevices =>
+      _savedDevices.where((entry) => entry.type == SavedDeviceInfo.typeBle).toList();
+  List<SavedDeviceInfo> get savedWifiDevices =>
+      _savedDevices.where((entry) => entry.type == SavedDeviceInfo.typeWifi).toList();
 
   /// Display name of whatever device is currently connected (BLE or WiFi).
   String? get connectedDeviceName =>
@@ -117,7 +128,12 @@ class DeviceConnectionService {
     _connectedDevice = device;
     _connectedWifiDevice = null;
     _connectionType = ConnectionType.bluetooth;
-    await _saveDevice(device);
+    await _saveSavedDevice(SavedDeviceInfo(
+      id: device.id,
+      name: device.name,
+      type: SavedDeviceInfo.typeBle,
+      lastConnectedAt: DateTime.now(),
+    ));
     _setStatus(DeviceConnectionStatus.connected);
     _setConnected(true);
 
@@ -143,6 +159,12 @@ class DeviceConnectionService {
     _pendingDevice = null;
     _connectedWifiDevice = device;
     _connectionType = ConnectionType.wifi;
+    await _saveSavedDevice(SavedDeviceInfo(
+      id: device.name,
+      name: device.name,
+      type: SavedDeviceInfo.typeWifi,
+      lastConnectedAt: DateTime.now(),
+    ));
     _setStatus(DeviceConnectionStatus.connected);
     _setConnected(true);
 
@@ -197,14 +219,11 @@ class DeviceConnectionService {
     _setConnected(false);
   }
 
-  Future<void> _saveDevice(BluetoothDeviceModel device) async {
-    final now = DateTime.now();
+  Future<void> _saveSavedDevice(SavedDeviceInfo entry) async {
     final list = List<SavedDeviceInfo>.from(_savedDevices);
-    list.removeWhere((entry) => entry.id == device.id);
-    list.insert(
-      0,
-      SavedDeviceInfo(id: device.id, name: device.name, lastConnectedAt: now),
-    );
+    list.removeWhere(
+        (existing) => existing.id == entry.id && existing.type == entry.type);
+    list.insert(0, entry);
 
     _savedDevices = list;
 
@@ -213,9 +232,9 @@ class DeviceConnectionService {
     await prefs.setString(_savedDevicesKey, payload);
   }
 
-  Future<void> forgetSavedDevice(String deviceId) async {
+  Future<void> forgetSavedDevice(String deviceId, String type) async {
     final list = List<SavedDeviceInfo>.from(_savedDevices);
-    list.removeWhere((entry) => entry.id == deviceId);
+    list.removeWhere((entry) => entry.id == deviceId && entry.type == type);
     _savedDevices = list;
     final prefs = await SharedPreferences.getInstance();
     final payload = jsonEncode(_savedDevices.map((e) => e.toJson()).toList());

@@ -12,8 +12,8 @@ import '../models/wifi_device_model.dart';
 import '../services/api_service.dart';
 import '../services/audio_recording_service.dart';
 import '../services/device_connection_service.dart';
-import 'history_screen.dart';
 import 'patient_history_screen.dart';
+import 'sessions_screen.dart';
 
 
 class AudioRecordingScreen extends StatefulWidget {
@@ -284,7 +284,7 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
-              builder: (_) => const HistoryScreen(showUnassignedOnly: true),
+              builder: (_) => const SessionsScreen(unassignedOnly: true),
             ),
           );
         }
