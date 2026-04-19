@@ -124,6 +124,22 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
     }).toList();
   }
 
+  List<Map<String, dynamic>> get _filteredSessions {
+    if (_startDate == null && _endDate == null) return _sessions;
+    return _sessions.where((s) {
+      final startStr = s['start_time'] as String?;
+      if (startStr == null || startStr.isEmpty) return false;
+      try {
+        final dt = DateTime.parse(startStr).toLocal();
+        if (_startDate != null && dt.isBefore(_startDate!)) return false;
+        if (_endDate != null && dt.isAfter(_endDate!)) return false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }).toList();
+  }
+
   Future<void> _pickDateRange() async {
     final range = await showDateRangePicker(
       context: context,
@@ -492,18 +508,40 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_sessions.isEmpty) {
-      return const Center(
-        child: Text('No sessions recorded for this patient',
-            style: TextStyle(color: Color(0xFF5E7A99), fontSize: 15)),
+    final sessions = _filteredSessions;
+
+    if (sessions.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.folder_off_rounded, size: 48, color: Color(0xFFB0BEC5)),
+            const SizedBox(height: 12),
+            Text(
+              _startDate != null || _endDate != null
+                  ? 'No sessions in the selected date range'
+                  : 'No sessions recorded for this patient',
+              style: const TextStyle(color: Color(0xFF5E7A99), fontSize: 15),
+              textAlign: TextAlign.center,
+            ),
+            if (_startDate != null || _endDate != null) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () { setState(() { _startDate = null; _endDate = null; }); _fetch(); },
+                icon: const Icon(Icons.clear_rounded, size: 16),
+                label: const Text('Clear date filter'),
+              ),
+            ],
+          ],
+        ),
       );
     }
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-      itemCount: _sessions.length,
+      itemCount: sessions.length,
       itemBuilder: (_, i) {
-        final session = _sessions[i];
+        final session = sessions[i];
         final sessionId = session['id'] as String? ?? '';
         final rawDeviceName = session['device_name'] as String?;
         final rawDeviceId   = session['device_id']   as String? ?? '';

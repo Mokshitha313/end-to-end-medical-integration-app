@@ -4,6 +4,7 @@
 #include <BLE2902.h>
 #include <DHT.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 
 // ── WiFi / hotspot credentials ────────────────────────────
 const char* WIFI_SSID     = "Cherry";
@@ -111,13 +112,14 @@ void setup() {
   // ── WiFi connect ──────────────────────────────────────────
   Serial.print("Connecting to hotspot: ");
   Serial.println(WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  delay(100);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  int tries = 0;
-  while (WiFi.status() != WL_CONNECTED && tries < 20) {
+  while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
-    tries++;
   }
 
   if (WiFi.status() == WL_CONNECTED) {
@@ -127,6 +129,9 @@ void setup() {
     tcpServer.begin();
     Serial.print("TCP server on port ");
     Serial.println(TCP_PORT);
+    MDNS.begin("esp32-medicare");
+    MDNS.addService("tcp", "tcp", 80);
+    Serial.println("mDNS: esp32-medicare.local");
   } else {
     Serial.println("\nWiFi not available — BLE only mode.");
   }

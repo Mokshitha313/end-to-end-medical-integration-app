@@ -88,7 +88,10 @@ class _AddEditPatientScreenState extends State<AddEditPatientScreen> {
     if (result.success) {
       _showSnack(_isEdit ? 'Patient updated!' : 'Patient added!', isError: false);
       await Future.delayed(const Duration(milliseconds: 600));
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        final patient = PatientModel.fromJson(result.data as Map<String, dynamic>);
+        Navigator.pop(context, patient);
+      }
     } else {
       _showSnack(result.error ?? 'Failed to save patient', isError: true);
     }

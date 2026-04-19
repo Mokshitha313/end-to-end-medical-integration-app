@@ -7,7 +7,6 @@ import 'add_edit_patient_screen.dart';
 import 'audio_recording_screen.dart';
 import 'live_data_screen.dart';
 import 'patient_history_screen.dart';
-import 'required_device_connection_screen.dart';
 
 class PatientDetailScreen extends StatefulWidget {
   final PatientModel patient;
@@ -18,6 +17,7 @@ class PatientDetailScreen extends StatefulWidget {
 }
 
 class _PatientDetailScreenState extends State<PatientDetailScreen> {
+  late PatientModel _patient;
   List<SessionModel> _sessions = [];
   bool _loadingSessions = true;
   int _readingCount = 0;
@@ -25,6 +25,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _patient = widget.patient;
     _loadSessions();
     _loadReadingCount();
   }
@@ -77,185 +78,61 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     }
   }
 
-  Future<void> _openRecordingFromFab() async {
+  Future<void> _startRecordingForPatient() async {
     final deviceService = DeviceConnectionService.instance;
-    final connectedDevice = deviceService.connectedDevice;
+    final bleDevice = deviceService.connectedDevice;
+    final wifiDevice = deviceService.connectedWifiDevice;
 
-    if (deviceService.isConnected && connectedDevice != null) {
+    if (deviceService.isConnected && bleDevice != null) {
+      // BLE sensor connected — sensor recording
       await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => LiveDataScreen(
-            device: connectedDevice,
-            patient: widget.patient,
+            device: bleDevice,
+            patient: _patient,
           ),
         ),
       );
-      if (mounted) {
-        _loadSessions();
-        _loadReadingCount();
-      }
-      return;
-    }
-
-    if (!mounted) return;
-    final shouldConnect = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Device Not Connected'),
-        content: const Text('Connect a device first to start recording for this patient.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Connect Device'),
-          ),
-        ],
-      ),
-    );
-
-    if (shouldConnect == true && mounted) {
-      Navigator.push(
+    } else if (wifiDevice != null) {
+      // WiFi sensor connected — sensor recording
+      await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => const RequiredDeviceConnectionScreen(),
+          builder: (_) => LiveDataScreen(
+            wifiDevice: wifiDevice,
+            patient: _patient,
+          ),
+        ),
+      );
+    } else {
+      // No sensor connected — fall back to phone mic audio recording
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AudioRecordingScreen(
+            patient: _patient,
+          ),
         ),
       );
     }
-  }
 
-  Future<void> _showRecordingOptions() async {
-    final deviceService = DeviceConnectionService.instance;
-
-    await showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 36, height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Start Recording',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0D3B66)),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'for ${widget.patient.name}',
-                style: const TextStyle(
-                    fontSize: 13, color: Color(0xFF5E7A99)),
-              ),
-              const SizedBox(height: 20),
-              // Sensor recording (numeric/DHT11)
-              OutlinedButton.icon(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await _openRecordingFromFab();
-                },
-                icon: const Icon(Icons.show_chart_rounded, size: 20),
-                label: const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Sensor Recording',
-                          style: TextStyle(fontWeight: FontWeight.w600)),
-                      Text('Temperature, HR, SpO2 etc.',
-                          style: TextStyle(fontSize: 11,
-                              color: Color(0xFF5E7A99))),
-                    ],
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF1A8FD1),
-                  side: BorderSide(
-                      color: const Color(0xFF1A8FD1).withOpacity(0.4)),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-              const SizedBox(height: 10),
-              // Audio recording (WAV waveform)
-              OutlinedButton.icon(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => AudioRecordingScreen(
-                        device: deviceService.connectedDevice,
-                        patient: widget.patient,
-                      ),
-                    ),
-                  );
-                  if (mounted) {
-                    _loadSessions();
-                    _loadReadingCount();
-                  }
-                },
-                icon: const Icon(Icons.graphic_eq_rounded, size: 20),
-                label: const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Audio Recording',
-                          style: TextStyle(fontWeight: FontWeight.w600)),
-                      Text('Capture WAV audio from sensor or mic',
-                          style: TextStyle(fontSize: 11,
-                              color: Color(0xFF5E7A99))),
-                    ],
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF5E7A99),
-                  side: BorderSide(
-                      color: const Color(0xFF5E7A99).withOpacity(0.4)),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    if (mounted) {
+      _loadSessions();
+      _loadReadingCount();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.patient;
+    final p = _patient;
     return Scaffold(
       backgroundColor: const Color(0xFFF0F6FC),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(right: 8, bottom: 8),
         child: FloatingActionButton(
-          onPressed: _showRecordingOptions,
+          onPressed: _startRecordingForPatient,
           backgroundColor: const Color(0xFFD63031),
           foregroundColor: Colors.white,
           tooltip: 'Start Recording',
@@ -275,9 +152,11 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
           IconButton(
             icon: const Icon(Icons.edit_rounded, color: Colors.white),
             onPressed: () async {
-              final updated = await Navigator.push<bool>(context,
-                  MaterialPageRoute(builder: (_) => AddEditPatientScreen(patient: p)));
-              if (updated == true && mounted) Navigator.pop(context, true);
+              final updated = await Navigator.push<PatientModel>(context,
+                  MaterialPageRoute(builder: (_) => AddEditPatientScreen(patient: _patient)));
+              if (updated != null && mounted) {
+                setState(() => _patient = updated);
+              }
             },
           ),
           IconButton(
@@ -455,7 +334,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     return Column(children: [
       ElevatedButton.icon(
         onPressed: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => PatientHistoryScreen(patient: widget.patient))),
+            builder: (_) => PatientHistoryScreen(patient: _patient))),
         icon: const Icon(Icons.show_chart_rounded),
         label: const Text('VIEW FULL HISTORY & CHARTS', style: TextStyle(fontWeight: FontWeight.bold)),
         style: ElevatedButton.styleFrom(

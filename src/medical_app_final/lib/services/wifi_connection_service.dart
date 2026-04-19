@@ -21,7 +21,7 @@ class WifiConnectionService {
   Future<bool> connect(
     String ip,
     int port, {
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     try {
       await disconnect();

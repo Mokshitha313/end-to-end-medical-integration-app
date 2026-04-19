@@ -12,7 +12,6 @@ import '../models/wifi_device_model.dart';
 import '../services/api_service.dart';
 import '../services/audio_recording_service.dart';
 import '../services/device_connection_service.dart';
-import 'patient_history_screen.dart';
 import 'sessions_screen.dart';
 
 
@@ -274,12 +273,8 @@ class _AudioRecordingScreenState extends State<AudioRecordingScreen> {
           behavior: SnackBarBehavior.floating,
         ));
         if (widget.patient != null) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (_) => PatientHistoryScreen(patient: widget.patient!),
-            ),
-          );
+          // Pop back — PatientDetailScreen will refresh sessions on return
+          Navigator.pop(context);
         } else {
           Navigator.pushReplacement(
             context,
