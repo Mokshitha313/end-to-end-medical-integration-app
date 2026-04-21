@@ -360,10 +360,15 @@ class _LiveDataScreenState extends State<LiveDataScreen>
 
   void _parseLine(String line) {
     if (!mounted) return;
-    setState(() {
-      if (_rawLog.length > 200) _rawLog.removeAt(0);
-      _rawLog.add(line);
-    });
+    // Skip AUDIO lines from the raw log — they are high-frequency noise values
+    // that flood the log and are not useful for the user.
+    final isAudioLine = line.toUpperCase().startsWith('AUDIO:');
+    if (!isAudioLine) {
+      setState(() {
+        if (_rawLog.length > 200) _rawLog.removeAt(0);
+        _rawLog.add(line);
+      });
+    }
 
     if (line.startsWith('STATUS:') || line.startsWith('ERROR:') || line.startsWith('CMD_UNKNOWN:')) return;
 
@@ -394,6 +399,10 @@ class _LiveDataScreenState extends State<LiveDataScreen>
   }
 
   void _updateParam(String key, double value, String rawLine) {
+    // AUDIO samples from ESP32 are raw ADC noise — skip them entirely.
+    // Real audio recordings are handled by the dedicated audio recording screen.
+    if (key == 'AUDIO') return;
+
     final now = DateTime.now();
     final reading = _Reading(key: key, value: value, time: now);
 

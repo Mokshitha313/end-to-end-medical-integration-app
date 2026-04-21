@@ -47,6 +47,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 4, vsync: this);
+    _tabCtrl.addListener(() { if (mounted) setState(() {}); });
     _fetch();
     _fetchSummary();
     _fetchSessions();
@@ -471,13 +472,22 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
   }
 
   Widget _buildFilterChips() {
+    // Sessions tab (index 0): hide chips entirely
+    if (_tabCtrl.index == 0) return const SizedBox.shrink();
     if (_readings.isEmpty) return const SizedBox.shrink();
+
+    var types = _readingTypes;
+    // Trend tab (index 2): hide HUMIDITY when HUM already exists — same sensor, different label
+    if (_tabCtrl.index == 2 && types.contains('HUM') && types.contains('HUMIDITY')) {
+      types = types.where((t) => t != 'HUMIDITY').toList();
+    }
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Row(children: [
         _chip('All', _filterType == null, () => setState(() => _filterType = null)),
-        ..._readingTypes.map((t) => _chip(t, _filterType == t,
+        ...types.map((t) => _chip(t, _filterType == t,
             () => setState(() => _filterType = _filterType == t ? null : t))),
       ]),
     );

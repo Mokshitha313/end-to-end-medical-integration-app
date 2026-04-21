@@ -676,7 +676,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       vsync: this,
       initialIndex: initialIndex.clamp(0, 1),
     );
-    if (widget.params.isNotEmpty) _selectedParam = widget.params.first;
+    if (widget.params.isNotEmpty) {
+      final nonAudio = widget.params.where((p) => p.toUpperCase() != 'AUDIO').toList();
+      _selectedParam = nonAudio.isNotEmpty ? nonAudio.first : widget.params.first;
+    }
     _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
       setState(() {
@@ -778,11 +781,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final result = await ApiService.getSessionReadings(widget.sessionId);
     if (!mounted) return;
     if (result.success) {
+      final readings = result.data!;
+      final types = readings.map((r) => r['reading_type'] as String? ?? '').toSet();
+      final nonAudioTypes = types.where((t) => t.toUpperCase() != 'AUDIO').toList()..sort();
       setState(() {
-        _readings = result.data!;
+        _readings = readings;
         _loading = false;
         _latestDeviceAudioFuture = _fetchLatestDeviceAudioReading();
         _samplesFutureByReadingId.clear();
+        if (_selectedParam == null || !types.contains(_selectedParam)) {
+          _selectedParam = nonAudioTypes.isNotEmpty ? nonAudioTypes.first
+              : (types.isNotEmpty ? types.first : null);
+        }
       });
     } else {
       setState(() { _error = result.error; _loading = false; });
@@ -994,13 +1004,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildParamSelector() {
-    // Hide the param selector entirely for audio-only sessions.
-    // The AUDIO chip is confusing and serves no purpose when there
-    // is only one type of data to display.
-    final hasAudioReadings = _readings.any((r) =>
-        (r['reading_type'] as String?)?.toUpperCase() == 'AUDIO');
-    if (hasAudioReadings) return const SizedBox.shrink();
-
     final params = _availableParams;
     if (params.isEmpty) return const SizedBox.shrink();
     return SingleChildScrollView(
@@ -1035,20 +1038,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Widget _buildChart() {
-    // Check for audio readings first — use broader check than _isAudioOnlySession
-    // because audio_file_path may not be populated in the backend response.
-    final hasAudioReadings = _readings.any((r) {
-      final type = (r['reading_type'] as String?)?.toUpperCase() ?? '';
-      return type == 'AUDIO';
-    });
-
-    if (hasAudioReadings || _isAudioOnlySession) {
-      // Delegate to the same rendering logic as Live Analysis tab (which works)
-      // so Chart and Live Analysis show the same waveform+playback view.
+    // If user selected AUDIO param (or session is audio-only), show waveform.
+    // Otherwise show a numeric line chart for the selected ESP reading (TEMP/HUMIDITY/etc).
+    final selectedIsAudio = (_selectedParam?.toUpperCase() == 'AUDIO') || _isAudioOnlySession;
+    if (selectedIsAudio) {
       return _buildAudioChartView();
     }
 
-    // ── Numeric chart path (unchanged from before) ──────────────────────
+    // ── Numeric chart path ──────────────────────────────────────────────
     final data = _paramReadings;
     if (data.isEmpty) {
       return Center(
