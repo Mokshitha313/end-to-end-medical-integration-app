@@ -344,7 +344,28 @@ class _SessionsScreenState extends State<SessionsScreen> {
 
   Widget _buildSessionCard(Map<String, dynamic> session) {
     final sessionId   = (session['id'] ?? session['session_id'])?.toString() ?? '';
-    final deviceName  = (session['session_name'] ?? session['device_name'] ?? session['device_id']) as String? ?? 'Unknown';
+    final params = (session['params_recorded'] as List?)?.cast<String>() ?? [];
+    final rawSessionName = session['session_name'] as String?;
+    final startStr = (session['start_time'] ?? session['started_at']) as String? ?? '';
+    String timeLabel = '';
+    try {
+      final dt = DateTime.parse(startStr).toLocal();
+      timeLabel = '${dt.day.toString().padLeft(2,'0')}/${dt.month.toString().padLeft(2,'0')}/${dt.year} '
+          '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}';
+    } catch (_) {}
+
+    final bool isAudio = params.contains('AUDIO') ||
+        (rawSessionName?.toLowerCase().contains('audio') ?? false);
+    final bool isEsp = !isAudio && params.any((p) =>
+        ['TEMP','HUM','HR','SPO2','BPSYS','BPDIA','GLUCOSE'].contains(p.toUpperCase()));
+
+    final deviceName = isAudio
+        ? 'Audio Session $timeLabel'
+        : isEsp
+            ? 'ESP Session $timeLabel'
+            : (rawSessionName != null && rawSessionName.isNotEmpty)
+                ? rawSessionName
+                : 'Session $timeLabel';
     final endStr      = (session['end_time'] ?? session['ended_at']) as String?;
     final notes = (session['notes'] as String?) ?? '';
     final durationFromNotes = RegExp(r'Duration:\s*(\d+)s', caseSensitive: false)
@@ -359,8 +380,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final isRecording = false;
     final status = 'completed';
     final count       = (session['reading_count'] as num?)?.toInt() ?? 0;
-    final params      = (session['params_recorded'] as List?)?.cast<String>() ?? [];
-    final startStr    = (session['start_time'] ?? session['started_at']) as String? ?? '';
 
     // Determine session type
     String? typeLabel;

@@ -484,15 +484,33 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
                 : rawDeviceId.isNotEmpty
                     ? rawDeviceId
                     : 'Unknown Device';
-        final sessionName = session['session_name'] as String?
-            ?? 'Session $sessionId';
         final paramsRecorded = (session['params_recorded'] as List?)
             ?.cast<String>() ?? [];
+        final rawSessionName = session['session_name'] as String?;
+        final startStr = session['start_time'] as String? ?? '';
+        String timeLabel = '';
+        try {
+          final dt = DateTime.parse(startStr).toLocal();
+          timeLabel = '${dt.day.toString().padLeft(2,'0')}/${dt.month.toString().padLeft(2,'0')}/${dt.year} '
+              '${dt.hour.toString().padLeft(2,'0')}:${dt.minute.toString().padLeft(2,'0')}';
+        } catch (_) {}
+
+        final bool isAudio = paramsRecorded.contains('AUDIO') ||
+            (rawSessionName?.toLowerCase().contains('audio') ?? false);
+        final bool isEsp = !isAudio && paramsRecorded.any((p) =>
+            ['TEMP','HUM','HR','SPO2','BPSYS','BPDIA','GLUCOSE'].contains(p.toUpperCase()));
+
+        final sessionName = isAudio
+            ? 'Audio Session $timeLabel'
+            : isEsp
+                ? 'ESP Session $timeLabel'
+                : (rawSessionName != null && rawSessionName.isNotEmpty)
+                    ? rawSessionName
+                    : 'Session $timeLabel';
         final isAudioSession = paramsRecorded.contains('AUDIO') ||
             sessionName.toLowerCase().contains('audio') ||
             (session['reading_count'] as int? ?? 0) > 0 &&
                 paramsRecorded.isEmpty;
-        final startStr = session['start_time'] as String? ?? '';
 
         // Determine session type
         String? typeLabel;
@@ -752,6 +770,49 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen>
   }
 
   Widget _buildList() {
+    // If AUDIO is selected, show message instead of readings list
+    if (_filterType == 'AUDIO') {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.graphic_eq_rounded, size: 64, color: const Color(0xFF1A8FD1).withOpacity(0.6)),
+            const SizedBox(height: 20),
+            const Text(
+              'Audio recordings are shown as waveforms,\nnot numeric trend charts.',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF0D3B66),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Open a session to play back and view\nthe audio waveform.',
+              style: TextStyle(
+                fontSize: 13,
+                color: Color(0xFF5E7A99),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: () => _tabCtrl.animateTo(0),
+              icon: const Icon(Icons.folder_special_rounded, size: 18),
+              label: const Text('Go to Sessions'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1A8FD1),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final rows = _filtered;
     if (rows.isEmpty) return const Center(child: Text('No readings found',
         style: TextStyle(color: Color(0xFF5E7A99))));
