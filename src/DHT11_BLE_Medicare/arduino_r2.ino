@@ -11,6 +11,9 @@ const char* WIFI_SSID     = "Cherry";
 const char* WIFI_PASSWORD = "Cherry12449";
 const int   TCP_PORT      = 8080;
 
+// ── WiFi connect timeout (ms) — BLE starts regardless ─────
+#define WIFI_CONNECT_TIMEOUT_MS 10000
+
 // ── Pin config ─────────────────────────────────────────────
 #define DHT_PIN       4
 #define DHT_TYPE      DHT11
@@ -35,6 +38,7 @@ bool streaming = false;
 WiFiServer tcpServer(TCP_PORT);
 WiFiClient tcpClient;
 String     wifiRxBuffer = "";
+bool       wifiReady = false;
 
 DHT dht(DHT_PIN, DHT_TYPE);
 
@@ -48,7 +52,7 @@ void sendText(const String& msg) {
   // BLE send
   if (deviceConnected && pTxCharacteristic != nullptr) {
     const int mtu = 20;
-    for (int i = 0; i < line.length(); i += mtu) {
+    for (int i = 0; i < (int)line.length(); i += mtu) {
       String chunk = line.substring(i, min(i + mtu, (int)line.length()));
       pTxCharacteristic->setValue(chunk.c_str());
       pTxCharacteristic->notify();
@@ -89,6 +93,7 @@ class ServerCallbacks : public BLEServerCallbacks {
     streaming = false;
     delay(500);
     srv->startAdvertising();
+    Serial.println("BLE disconnected — advertising restarted.");
   }
 };
 
@@ -102,6 +107,7 @@ class RxCallbacks : public BLECharacteristicCallbacks {
 // ── Setup ─────────────────────────────────────────────────
 void setup() {
   Serial.begin(115200);
+  delay(500);
 
   dht.begin();
 
@@ -109,7 +115,7 @@ void setup() {
     pinMode(AUDIO_PIN, INPUT);
   }
 
-  // ── WiFi connect ──────────────────────────────────────────
+  // ── WiFi connect with timeout (non-blocking for BLE) ─────
   Serial.print("Connecting to hotspot: ");
   Serial.println(WIFI_SSID);
   WiFi.mode(WIFI_STA);
@@ -117,12 +123,19 @@ void setup() {
   delay(100);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
+  unsigned long wifiStart = millis();
   while (WiFi.status() != WL_CONNECTED) {
+    if (millis() - wifiStart >= WIFI_CONNECT_TIMEOUT_MS) {
+      Serial.println("\nWiFi timeout — continuing in BLE-only mode.");
+      WiFi.disconnect(true);
+      break;
+    }
     delay(500);
     Serial.print(".");
   }
 
   if (WiFi.status() == WL_CONNECTED) {
+    wifiReady = true;
     Serial.println("\nWiFi connected!");
     Serial.print("ESP32 IP: ");
     Serial.println(WiFi.localIP());
@@ -133,10 +146,10 @@ void setup() {
     MDNS.addService("tcp", "tcp", TCP_PORT);
     Serial.println("mDNS: esp32-medicare.local");
   } else {
-    Serial.println("\nWiFi not available — BLE only mode.");
+    Serial.println("WiFi not available — BLE only mode.");
   }
 
-  // ── BLE setup ─────────────────────────────────────────────
+  // ── BLE setup (always runs regardless of WiFi) ────────────
   BLEDevice::init("ESP32-MediCare");
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
@@ -157,8 +170,11 @@ void setup() {
   BLEAdvertising* pAdv = BLEDevice::getAdvertising();
   pAdv->addServiceUUID(SERVICE_UUID);
   pAdv->setScanResponse(true);
+  pAdv->setMinPreferred(0x06);
+  pAdv->setMinPreferred(0x12);
   BLEDevice::startAdvertising();
 
+  Serial.println("BLE advertising started — device name: ESP32-MediCare");
   Serial.println("Ready. Waiting for BLE or WiFi connection...");
 }
 
@@ -167,7 +183,7 @@ void loop() {
   unsigned long now = millis();
 
   // ── Accept new WiFi client ────────────────────────────────
-  if (WiFi.status() == WL_CONNECTED) {
+  if (wifiReady && WiFi.status() == WL_CONNECTED) {
     WiFiClient newClient = tcpServer.available();
     if (newClient) {
       tcpClient = newClient;
