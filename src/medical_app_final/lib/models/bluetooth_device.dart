@@ -1,11 +1,16 @@
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+// Known service UUIDs for medical devices
+const _kAudioSensorServiceUuid = '12345678-1234-1234-1234-1234567890ab';
+const _kEsp32NusServiceUuid    = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+
 class BluetoothDeviceModel {
   final String name;
   final String id;
   final int rssi;
   final bool isConnected;
   final BluetoothDevice bleDevice;
+  final List<String> serviceUuids;
 
   BluetoothDeviceModel({
     required this.name,
@@ -13,6 +18,7 @@ class BluetoothDeviceModel {
     required this.rssi,
     required this.bleDevice,
     this.isConnected = false,
+    this.serviceUuids = const [],
   });
 
   factory BluetoothDeviceModel.fromScanResult(ScanResult result) {
@@ -23,28 +29,40 @@ class BluetoothDeviceModel {
     if (deviceName.isEmpty) {
       deviceName = 'Unknown (${result.device.remoteId.str.substring(0, 8)}...)';
     }
+    final uuids = result.advertisementData.serviceUuids
+        .map((u) => u.toString().toLowerCase())
+        .toList();
     return BluetoothDeviceModel(
       name: deviceName,
       id: result.device.remoteId.str,
       rssi: result.rssi,
       bleDevice: result.device,
+      serviceUuids: uuids,
     );
   }
 
   /// Shows any medical / ESP32 device in the scan list.
-  /// Includes audio sensor "medicodevice" alongside existing ESP32-MediCare.
+  /// Checks both device name and advertised service UUIDs so devices
+  /// whose names arrive empty (scan response not yet received) still appear.
   bool get isMedicalDevice {
     final nameLower = name.toLowerCase();
-    return nameLower.contains('esp32') ||
+    final nameMatch =
+        nameLower.contains('esp32') ||
         nameLower.contains('esp') ||
         nameLower.contains('arduino') ||
         nameLower.contains('medicare') ||
-        nameLower.contains('medicodevice') || // ← audio sensor exact name
-        nameLower.contains('medico') ||       // ← catches any medico variant
+        nameLower.contains('medicodevice') ||
+        nameLower.contains('medico') ||
         nameLower.contains('medic') ||
         nameLower.contains('nus') ||
-        nameLower.contains('audio_stream') || // ← Audio_Stream_Device
-        nameLower.contains('audio stream');
+        nameLower.contains('audio_stream') ||
+        nameLower.contains('audio stream') ||
+        nameLower.contains('audio');
+    if (nameMatch) return true;
+    // Fallback: match by advertised service UUID even when name is empty
+    final uuidMatch = serviceUuids.any((u) =>
+        u == _kAudioSensorServiceUuid || u == _kEsp32NusServiceUuid);
+    return uuidMatch;
   }
 
   /// Alias kept so no other file breaks — isESP32 still works everywhere.

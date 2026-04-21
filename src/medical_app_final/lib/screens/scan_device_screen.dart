@@ -121,19 +121,27 @@ class _ScanDeviceScreenState extends State<ScanDeviceScreen>
       }
 
       _scanSubscription = FlutterBluePlus.onScanResults.listen((results) {
+        if (!mounted) return;
+        // Rebuild the full list on every update so devices whose name arrives
+        // in a later scan-response packet (common on Android) are not missed.
+        final newDevices = <BluetoothDeviceModel>[];
+        final newIds = <String>{};
         for (final result in results) {
-          final deviceId = result.device.remoteId.str;
-          if (!_deviceIds.contains(deviceId)) {
-            final device = BluetoothDeviceModel.fromScanResult(result);
-            if (device.isMedicalDevice && mounted) {
-              setState(() {
-                _deviceIds.add(deviceId);
-                _devices.add(device);
-                _devices.sort((a, b) => b.rssi.compareTo(a.rssi));
-              });
-            }
+          final device = BluetoothDeviceModel.fromScanResult(result);
+          if (device.isMedicalDevice && !newIds.contains(device.id)) {
+            newIds.add(device.id);
+            newDevices.add(device);
           }
         }
+        newDevices.sort((a, b) => b.rssi.compareTo(a.rssi));
+        setState(() {
+          _devices
+            ..clear()
+            ..addAll(newDevices);
+          _deviceIds
+            ..clear()
+            ..addAll(newIds);
+        });
       });
 
       Future.delayed(const Duration(seconds: 15), () {
