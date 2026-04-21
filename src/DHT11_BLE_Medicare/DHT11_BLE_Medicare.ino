@@ -45,7 +45,7 @@
 // ── WiFi credentials ──────────────────────────────────────────────────────────
 const char* WIFI_SSID     = "Cherry";
 const char* WIFI_PASSWORD = "Cherry12449";
-const int   TCP_PORT      = 80;
+const int   TCP_PORT      = 8080;
 
 // ── DHT11 config ──────────────────────────────────────────────────────────────
 #define DHTPIN    4

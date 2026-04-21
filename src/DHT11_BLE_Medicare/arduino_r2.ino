@@ -9,7 +9,7 @@
 // ── WiFi / hotspot credentials ────────────────────────────
 const char* WIFI_SSID     = "Cherry";
 const char* WIFI_PASSWORD = "Cherry12449";
-const int   TCP_PORT      = 80;
+const int   TCP_PORT      = 8080;
 
 // ── Pin config ─────────────────────────────────────────────
 #define DHT_PIN       4
@@ -130,7 +130,7 @@ void setup() {
     Serial.print("TCP server on port ");
     Serial.println(TCP_PORT);
     MDNS.begin("esp32-medicare");
-    MDNS.addService("tcp", "tcp", 80);
+    MDNS.addService("tcp", "tcp", TCP_PORT);
     Serial.println("mDNS: esp32-medicare.local");
   } else {
     Serial.println("\nWiFi not available — BLE only mode.");
