@@ -25,8 +25,6 @@ const bool _kIsAndroidEmulator = false;
 
 
 const String _kPhysicalDeviceIp = '10.229.163.120';
-
-
 // ─────────────────────────────────────────────────────────────────────────────
 // API BASE URL (calculated based on platform)
 // ─────────────────────────────────────────────────────────────────────────────

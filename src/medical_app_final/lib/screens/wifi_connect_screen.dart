@@ -9,7 +9,7 @@ import '../services/device_connection_service.dart';
 import '../services/wifi_connection_service.dart';
 import '../main.dart' show DashboardPage;
 
-const _kPort          = 80;
+const _kPort          = 8080;
 const _kMdnsName      = 'esp32-medicare.local';
 const _kMdnsTimeout   = Duration(seconds: 5);
 

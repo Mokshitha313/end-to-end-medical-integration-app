@@ -234,20 +234,11 @@ class _LiveDataScreenState extends State<LiveDataScreen>
     _connSub = DeviceConnectionService.instance.connectionStateStream.listen((connected) {
       if (!mounted) return;
       setState(() => _isConnected = connected);
-      if (!connected && ApiService.isLoggedIn) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
-            (route) => false,
-          );
-        });
-      }
     });
 
     _setupUart();
 
-    ApiService.registerDevice(deviceId: _deviceId, deviceName: _deviceName);
+    ApiService.registerDevice(deviceId: _deviceId, deviceName: _deviceName, connectionType: _connectionMode);
 
     // If recording was already in progress when this screen was re-opened,
     // restore the UI state from the singleton.

@@ -56,11 +56,6 @@ class _MedicalAppState extends State<MedicalApp> {
           duration: Duration(seconds: 3),
         ),
       );
-
-      nav.pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const RequiredDeviceConnectionScreen()),
-        (route) => false,
-      );
     });
   }
 
